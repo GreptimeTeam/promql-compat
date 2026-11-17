@@ -72,6 +72,11 @@ type Endpoint struct {
 	HTTP   *http.Client
 	// SendHistograms controls whether native histogram samples are written.
 	SendHistograms bool
+	// Header is added to every query request.
+	Header http.Header
+	// AfterQuery, when set, is called after every query with the query and
+	// its start, end and step as sent (instant: start = end = time, step 1s).
+	AfterQuery func(ctx context.Context, q, start, end, step string)
 }
 
 const maxSamplesPerRequest = 5000
@@ -168,6 +173,9 @@ func FormatTime(ms int64) string {
 // Instant runs an instant query at ts.
 func (e *Endpoint) Instant(ctx context.Context, q string, ts time.Time) (*Result, error) {
 	v := url.Values{"query": {q}, "time": {FormatTime(ts.UnixMilli())}}
+	if e.AfterQuery != nil {
+		defer e.AfterQuery(ctx, q, v.Get("time"), v.Get("time"), "1s")
+	}
 	return e.query(ctx, "/query", v)
 }
 
@@ -178,6 +186,9 @@ func (e *Endpoint) Range(ctx context.Context, q string, start, end time.Time, st
 		"start": {FormatTime(start.UnixMilli())},
 		"end":   {FormatTime(end.UnixMilli())},
 		"step":  {strconv.FormatFloat(step.Seconds(), 'f', -1, 64)},
+	}
+	if e.AfterQuery != nil {
+		defer e.AfterQuery(ctx, q, v.Get("start"), v.Get("end"), v.Get("step"))
 	}
 	return e.query(ctx, "/query_range", v)
 }
@@ -211,6 +222,11 @@ func (e *Endpoint) query(ctx context.Context, path string, v url.Values) (*Resul
 		return nil, err
 	}
 	hreq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, vs := range e.Header {
+		for _, v := range vs {
+			hreq.Header.Add(k, v)
+		}
+	}
 	resp, err := e.HTTP.Do(hreq)
 	if err != nil {
 		return nil, err

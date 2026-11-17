@@ -46,6 +46,9 @@ func main() {
 		probeQuery  = flag.String("probe", "", "print both results of these queries (separated by ';;') on the demo dataset and exit")
 		probeTime   = flag.String("probe-time", "52m30s", "probe: offset from the dataset start, or from..to/step")
 		probeData   = flag.String("probe-data", "", "probe: promqltest file whose load commands replace the demo dataset (times then count from 0)")
+		gtConfig    = flag.String("greptime-config", "", "config file passed with -c to a started GreptimeDB")
+		gtHeader    = flag.String("greptime-header", "", "GreptimeDB: extra 'Name: value' header on every query request")
+		explainLog  = flag.String("explain-log", "", "GreptimeDB: also plan every query with TQL EXPLAIN and append JSON lines to this file")
 	)
 	rerender := flag.String("rerender", "", "rewrite REPORT.md and REPORT.html next to this results.json and exit")
 	compareA := flag.String("compare", "", "base results.json; with -against, print flipped cases and exit (status 1 on regressions)")
@@ -161,17 +164,19 @@ func main() {
 		tgt, diffTgt, version = p, ps, "in-process Prometheus engine (control)"
 	case *greptimeBin != "":
 		work, _ := filepath.Abs(*outDir)
-		proc, err := target.LaunchGreptime(ctx, *greptimeBin, *port, work, *keepData)
+		proc, err := target.LaunchGreptime(ctx, *greptimeBin, *port, work, *keepData, *gtConfig)
 		if err != nil {
 			log.Fatal(err)
 		}
 		defer proc.Stop()
 		started(proc)
 		g := target.NewGreptime(proc.HTTP)
+		configureGreptime(g, *gtHeader, *explainLog)
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *greptimeURL != "":
 		g := target.NewGreptime(*greptimeURL)
+		configureGreptime(g, *gtHeader, *explainLog)
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *vmBin != "":
@@ -327,4 +332,21 @@ func runCorpus(ctx context.Context, tgt target.Target, runID, filter string, wor
 		cases = append(cases, perFile[i]...)
 	}
 	return cases, ctx.Err()
+}
+
+func configureGreptime(g *target.Greptime, header, explainLog string) {
+	if header != "" {
+		name, value, ok := strings.Cut(header, ":")
+		if !ok {
+			log.Fatalf("--greptime-header %q: want 'Name: value'", header)
+		}
+		g.SetHeader(strings.TrimSpace(name), strings.TrimSpace(value))
+	}
+	if explainLog != "" {
+		f, err := os.OpenFile(explainLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			log.Fatal(err)
+		}
+		g.SetExplainLog(f)
+	}
 }

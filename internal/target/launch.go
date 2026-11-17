@@ -28,16 +28,22 @@ func addr(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
 
 // LaunchGreptime starts `greptime standalone start` on basePort..basePort+3
 // with a private data home.
-func LaunchGreptime(ctx context.Context, bin string, basePort int, workDir string, keepData bool) (*Process, error) {
+// configFile, when not empty, is passed with -c.
+func LaunchGreptime(ctx context.Context, bin string, basePort int, workDir string, keepData bool, configFile string) (*Process, error) {
 	ports := []int{basePort, basePort + 1, basePort + 2, basePort + 3}
 	return launch(ctx, "greptime", workDir, ports, keepData, func(dataDir string) *exec.Cmd {
-		return exec.Command(bin, "standalone", "start",
+		args := []string{"standalone", "start"}
+		if configFile != "" {
+			args = append(args, "-c", configFile)
+		}
+		args = append(args,
 			"--http-addr", addr(ports[0]),
 			"--grpc-bind-addr", addr(ports[1]),
 			"--mysql-addr", addr(ports[2]),
 			"--postgres-addr", addr(ports[3]),
 			"--data-home", dataDir,
 		)
+		return exec.Command(bin, args...)
 	})
 }
 

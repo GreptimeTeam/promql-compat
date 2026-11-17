@@ -4,11 +4,13 @@ package target
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GreptimeTeam/promql-compat/internal/client"
@@ -35,8 +37,10 @@ func httpClient() *http.Client { return &http.Client{Timeout: 120 * time.Second}
 
 // Greptime is a running GreptimeDB HTTP server.
 type Greptime struct {
-	BaseURL string // e.g. http://127.0.0.1:4600
-	ep      client.Endpoint
+	BaseURL    string // e.g. http://127.0.0.1:4600
+	ep         client.Endpoint
+	explainLog io.Writer
+	explainMu  sync.Mutex
 }
 
 func NewGreptime(baseURL string) *Greptime {
@@ -48,8 +52,98 @@ func NewGreptime(baseURL string) *Greptime {
 	}}
 }
 
-func (g *Greptime) Name() string                        { return "greptimedb" }
-func (g *Greptime) Endpoint(db string) *client.Endpoint { return dbEndpoint(g.ep, db) }
+func (g *Greptime) Name() string { return "greptimedb" }
+func (g *Greptime) Endpoint(db string) *client.Endpoint {
+	ep := dbEndpoint(g.ep, db)
+	if g.explainLog != nil {
+		ep.AfterQuery = func(ctx context.Context, q, start, end, step string) {
+			g.explain(ctx, db, q, start, end, step)
+		}
+	}
+	return ep
+}
+
+// SetHeader adds a header to every query request.
+func (g *Greptime) SetHeader(name, value string) {
+	if g.ep.Header == nil {
+		g.ep.Header = http.Header{}
+	}
+	g.ep.Header.Add(name, value)
+}
+
+// SetExplainLog makes every query also planned with TQL EXPLAIN on the same
+// grid, with the same headers, appending one JSON line per query to w.
+func (g *Greptime) SetExplainLog(w io.Writer) { g.explainLog = w }
+
+type explainRecord struct {
+	DB          string `json:"db"`
+	Query       string `json:"query"`
+	Start       string `json:"start"`
+	End         string `json:"end"`
+	Step        string `json:"step"`
+	Plan        string `json:"plan,omitempty"`
+	Error       string `json:"error,omitempty"`
+	LegacyPlan  string `json:"legacy_plan,omitempty"`
+	LegacyError string `json:"legacy_error,omitempty"`
+}
+
+func (g *Greptime) explain(ctx context.Context, db, q, start, end, step string) {
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	sql := fmt.Sprintf("TQL EXPLAIN (%s, %s, %s) %s", quote(start), quote(end), quote(step), q)
+	rec := explainRecord{DB: db, Query: q, Start: start, End: end, Step: step}
+	rec.Plan, rec.Error = g.explainPlan(ctx, db, sql, g.ep.Header)
+	if rec.Error != "" {
+		rec.LegacyPlan, rec.LegacyError = g.explainPlan(ctx, db, sql, nil)
+	}
+	b, _ := json.Marshal(rec)
+	g.explainMu.Lock()
+	defer g.explainMu.Unlock()
+	_, _ = g.explainLog.Write(append(b, '\n'))
+}
+
+// explainPlan returns the logical plan text, or the error message.
+func (g *Greptime) explainPlan(ctx context.Context, db, sql string, header http.Header) (string, string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.BaseURL+"/v1/sql?"+url.Values{"db": {db}}.Encode(),
+		strings.NewReader(url.Values{"sql": {sql}}.Encode()))
+	if err != nil {
+		return "", err.Error()
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	resp, err := g.ep.HTTP.Do(req)
+	if err != nil {
+		return "", err.Error()
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var out struct {
+		Error  string `json:"error"`
+		Output []struct {
+			Records struct {
+				Rows [][]any `json:"rows"`
+			} `json:"records"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", fmt.Sprintf("HTTP %s: %s", resp.Status, body)
+	}
+	if out.Error != "" {
+		return "", out.Error
+	}
+	for _, o := range out.Output {
+		for _, row := range o.Records.Rows {
+			if len(row) == 2 && row[0] == "logical_plan" {
+				s, _ := row[1].(string)
+				return s, ""
+			}
+		}
+	}
+	return "", fmt.Sprintf("no logical_plan row: %s", body)
+}
 func (g *Greptime) Ready(context.Context, string) error { return nil }
 func (g *Greptime) CreateDB(ctx context.Context, name string) error {
 	return g.SQL(ctx, "CREATE DATABASE IF NOT EXISTS "+name)
