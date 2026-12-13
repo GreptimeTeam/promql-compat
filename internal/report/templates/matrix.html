@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t "PromQL compatibility matrix"}}</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+<header>
+  <div class="overline">{{t "PromQL compatibility matrix"}}</div>
+  <h1>{{tp "%d runs side by side" (len .Runs)}}</h1>
+  <table>
+    <tr><th>{{t "Run"}}</th><th>{{t "Target"}}</th><th>{{t "Build"}}</th><th>{{t "Harness"}}</th><th>{{t "Started"}}</th></tr>
+    {{- range .Runs}}
+    <tr><td>{{.Name}}</td><td>{{.Target}}</td><td class="sig">{{.Build}}</td><td>{{.Harness}}</td><td class="dim nowrap">{{.Started}}</td></tr>
+    {{- end}}
+  </table>
+  {{- $first := (index .Runs 0).Name}}
+  {{- range .Runs}}{{if .ConfigDiff}}
+  <div class="callout">{{tp "%s ran with a different configuration from %s:" .Name $first}} {{range $i, $d := .ConfigDiff}}{{if $i}}; {{end}}{{$d}}{{end}}.</div>
+  {{- end}}{{end}}
+</header>
+
+{{- range .Suites}}
+<section class="card">
+  <h2>{{t "Suite"}} <code>{{.Suite}}</code></h2>
+  <p class="caption">{{t "Outcome of each run's in-scope cases. A case passes only if every query it issues matches Prometheus."}}</p>
+  {{template "outcome-legend"}}
+  <div class="bars matrix">
+  {{- range .Cells}}
+    <div class="n">{{.Name}}</div>
+    {{- if .Present}}{{if .Strict.Total}}
+    {{template "outcome-bar" .}}
+    <div class="t"><b>{{printf "%.1f" (pct .Strict.Passed .Strict.Total)}}%</b> · {{tp "%d cases" .Strict.Total}}</div>
+    {{- else}}
+    <div class="dim">{{t "no in-scope cases"}}</div><div></div>
+    {{- end}}{{else}}
+    <div class="dim">{{t "not run"}}</div><div></div>
+    {{- end}}
+  {{- end}}
+  </div>
+</section>
+{{- end}}
+
+<section class="card">
+  <h2>{{t "Rates"}}</h2>
+  <p class="caption">{{t "Strict rate per run and suite; below it the rate ignoring <code>__name__</code> and the number of excluded cases."}}</p>
+  <table>
+    <tr><th>{{t "Run"}}</th>{{range .Suites}}<th class="num">{{.Suite}}</th>{{end}}</tr>
+    {{- range $i, $r := .Runs}}
+    <tr><td>{{$r.Name}}</td>{{range $.Suites}}{{with index .Cells $i}}{{if .Present}}<td class="num">{{.Strict}}<br><span class="dim">{{t "ignoring <code>__name__</code>"}} {{printf "%.2f" (pct .ValuesOnly.Passed .ValuesOnly.Total)}}% · {{tp "%d excluded" .Excluded}}</span></td>{{else}}<td class="num dim">{{t "not run"}}</td>{{end}}{{end}}{{end}}</tr>
+    {{- end}}
+  </table>
+</section>
+
+<section class="card">
+  <h2>{{t "Lowest pass rates by construct"}}</h2>
+  {{- if .CommonSuites}}
+  <p class="caption">{{tp "Functions, aggregations and operators with at least 10 in-scope cases in every run and a failure in some, over the suites every run has: %s. Lowest pass rate in any run first." (join .CommonSuites ", ")}}</p>
+  {{- if .Constructs}}
+  {{template "heat" (heat .Constructs .Runs)}}
+  {{- else}}
+  <p class="empty">{{t "No construct with 10 or more cases in every run fails."}}</p>
+  {{- end}}
+  <details>
+    <summary>{{t "All constructs"}}</summary>
+    {{template "heat" (heat .AllCons .Runs)}}
+  </details>
+  {{- else}}
+  <p class="empty">{{t "The runs have no suite in common."}}</p>
+  {{- end}}
+</section>
+
+<section class="card">
+  <h2>{{t "Cases failing on most targets"}}</h2>
+  <p class="caption">{{t "Cases, matched by suite, ID and expression, that fail in at least two runs and in at least half of the runs that have them in scope. A case that fails on most targets can point at the reference or the harness rather than at the targets."}}{{if gt .SharedTotal (len .Shared)}} {{tp "The first %d of %d such cases." (len .Shared) .SharedTotal}}{{end}}</p>
+  {{- if .Shared}}
+  <table>
+    <tr><th>{{t "Suite"}}</th><th>{{t "Query"}}</th><th>{{t "Failing in"}}</th></tr>
+    {{- range .Shared}}
+    <tr><td class="dim">{{.Suite}}<br>{{.Group}}</td><td><code>{{.Expr}}</code></td><td>{{tp "%d of %d" (len .Failing) .InScope}}<br><span class="dim">{{join .Failing ", "}}</span></td></tr>
+    {{- end}}
+  </table>
+  {{- else}}
+  <p class="empty">{{t "None."}}</p>
+  {{- end}}
+</section>
+
+{{- range .Details}}
+<section class="card">
+  <h2>{{.Name}}</h2>
+  {{- range .Suites}}
+  <details{{if .Causes}} open{{end}}>
+    <summary>{{t "Suite"}} <code>{{.Suite}}</code></summary>
+    {{template "causes" .Causes}}
+    {{- if .Signatures}}
+    <h3>{{t "Top failure signatures (cause <code>other</code>)"}}</h3>
+    {{template "signatures" .Signatures}}
+    {{- end}}
+  </details>
+  {{- end}}
+</section>
+{{- end}}
+
+<footer>
+  <p>{{t "A case passes when every query it issues returns the same result as Prometheus. Cases tagged native_histogram, start_timestamp, experimental, delayed_name_removal or nondeterministic are excluded from every rate. <em>Ignoring <code>__name__</code></em> counts checks whose result differs only in <code>__name__</code> as passed."}}</p>
+  <p>{{t "Each run's <code>REPORT.html</code> and <code>REPORT.md</code> have the details of that run."}}</p>
+</footer>
+</main>
+{{template "tip"}}
+</body>
+</html>

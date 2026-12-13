@@ -63,12 +63,25 @@ func main() {
 	compareA := flag.String("compare", "", "base results.json; with -against, print flipped cases and exit (status 1 on regressions)")
 	compareB := flag.String("against", "", "new results.json for -compare")
 	compareOut := flag.String("compare-html", "", "write a comparison page of the results.json files given as arguments, oldest first, to this file and exit")
+	matrixOut := flag.String("matrix", "", "write MATRIX.md and MATRIX.html comparing the results.json files given as arguments side by side to this directory and exit")
+	langFlag := flag.String("lang", "en", "report languages, comma-separated: en, zh; files in other languages than English get the language before the extension, e.g. REPORT.zh.md")
 	flag.Parse()
-	if *compareOut != "" {
-		if err := compareHTML(*compareOut, flag.Args()); err != nil {
+	langs, err := report.ParseLangs(*langFlag)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *compareOut != "" || *matrixOut != "" {
+		var written []string
+		var err error
+		if *compareOut != "" {
+			written, err = compareHTML(*compareOut, flag.Args(), langs)
+		} else {
+			written, err = matrix(*matrixOut, flag.Args(), langs)
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(*compareOut)
+		fmt.Println(strings.Join(written, "\n"))
 		return
 	}
 	if *compareA != "" {
@@ -90,7 +103,7 @@ func main() {
 		if err := json.Unmarshal(raw, &rep); err != nil {
 			log.Fatal(err)
 		}
-		if err := writeReports(filepath.Dir(*rerender), &rep); err != nil {
+		if _, err := writeReports(filepath.Dir(*rerender), &rep, langs); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Print(rep.Summary())
@@ -319,11 +332,12 @@ func main() {
 	if err := os.WriteFile(filepath.Join(*outDir, "results.json"), raw, 0o644); err != nil {
 		fatal(err)
 	}
-	if err := writeReports(*outDir, rep); err != nil {
+	written, err := writeReports(*outDir, rep, langs)
+	if err != nil {
 		fatal(err)
 	}
 	fmt.Print(rep.Summary())
-	fmt.Printf("\nreport: %s\n        %s\n", filepath.Join(*outDir, "REPORT.md"), filepath.Join(*outDir, "REPORT.html"))
+	fmt.Printf("\nreport: %s\n", strings.Join(written, "\n        "))
 	if *control {
 		for i := range rep.Cases {
 			if c := &rep.Cases[i]; !c.Excluded() && !c.Status.Passed() {
@@ -333,15 +347,24 @@ func main() {
 	}
 }
 
-func writeReports(dir string, rep *report.Report) error {
-	if err := os.WriteFile(filepath.Join(dir, "REPORT.md"), []byte(rep.Markdown()), 0o644); err != nil {
-		return err
+func writeReports(dir string, rep *report.Report, langs []report.Lang) ([]string, error) {
+	var written []string
+	for _, l := range langs {
+		md := filepath.Join(dir, l.FileName("REPORT.md"))
+		if err := os.WriteFile(md, []byte(rep.Markdown(l)), 0o644); err != nil {
+			return nil, err
+		}
+		page, err := rep.HTML(l)
+		if err != nil {
+			return nil, fmt.Errorf("render REPORT.html: %w", err)
+		}
+		html := filepath.Join(dir, l.FileName("REPORT.html"))
+		if err := os.WriteFile(html, []byte(page), 0o644); err != nil {
+			return nil, err
+		}
+		written = append(written, md, html)
 	}
-	page, err := rep.HTML()
-	if err != nil {
-		return fmt.Errorf("render REPORT.html: %w", err)
-	}
-	return os.WriteFile(filepath.Join(dir, "REPORT.html"), []byte(page), 0o644)
+	return written, nil
 }
 
 // runConfig records what determines the cases, so a run can be reproduced

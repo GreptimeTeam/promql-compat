@@ -1,7 +1,6 @@
 package report
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"sort"
@@ -108,7 +107,8 @@ type compareData struct {
 // CompareHTML renders how compatibility changes over runs, given oldest
 // first: rates per run, cases fixed and regressed between consecutive runs,
 // and the constructs whose pass rate moved most from the first run to the last.
-func CompareHTML(reps []*Report) (string, error) {
+func CompareHTML(reps []*Report, lang Lang) (string, error) {
+	t := tr{lang}
 	d := compareData{}
 	var suites []string
 	seen := map[string]bool{}
@@ -133,7 +133,7 @@ func CompareHTML(reps []*Report) (string, error) {
 	if len(names) <= 3 {
 		d.Title = strings.Join(names, " → ")
 	} else {
-		d.Title = fmt.Sprintf("%s → %s (%d runs)", d.First, d.Last, len(names))
+		d.Title = t.F("%s → %s (%d runs)", d.First, d.Last, len(names))
 	}
 
 	// rates[suite][run]; Total 0 when the run lacks the suite.
@@ -150,7 +150,7 @@ func CompareHTML(reps []*Report) (string, error) {
 	}
 	for _, s := range suites {
 		d.Tiles = append(d.Tiles, tileOf(s, rates[s], names))
-		d.Charts = append(d.Charts, chartOf(s, rates[s], names))
+		d.Charts = append(d.Charts, chartOf(t, s, rates[s], names))
 	}
 	for i := range d.Runs {
 		row := []string{}
@@ -165,11 +165,7 @@ func CompareHTML(reps []*Report) (string, error) {
 	}
 	d.Movers = movers(reps[0], reps[len(reps)-1])
 
-	var b bytes.Buffer
-	if err := templates.ExecuteTemplate(&b, "compare.html", d); err != nil {
-		return "", err
-	}
-	return b.String(), nil
+	return execute(lang, "compare.html", d)
 }
 
 func ratePct(r Rate) float64 {
@@ -215,7 +211,7 @@ const (
 	moverMinCases, moverLimit, fixedBy = 10, 15, 15
 )
 
-func chartOf(suite string, rs [][2]Rate, names []string) trendChart {
+func chartOf(t tr, suite string, rs [][2]Rate, names []string) trendChart {
 	c := trendChart{Suite: suite, Width: chartWidth, Height: chartHeight, PlotLeft: plotLeft, PlotRight: plotRight}
 	x := func(i int) float64 {
 		if len(names) == 1 {
@@ -233,8 +229,8 @@ func chartOf(suite string, rs [][2]Rate, names []string) trendChart {
 		if r[0].Total == 0 {
 			continue
 		}
-		ps := chartPoint{X: x(i), Y: y(ratePct(r[0])), Run: names[i], Series: "strict", Rate: r[0]}
-		pv := chartPoint{X: x(i), Y: y(ratePct(r[1])), Run: names[i], Series: "ignoring __name__", Rate: r[1]}
+		ps := chartPoint{X: x(i), Y: y(ratePct(r[0])), Run: names[i], Series: t.T("strict"), Rate: r[0]}
+		pv := chartPoint{X: x(i), Y: y(ratePct(r[1])), Run: names[i], Series: t.T("ignoring __name__"), Rate: r[1]}
 		cmd := "L"
 		if len(c.Strict) == 0 {
 			cmd = "M"

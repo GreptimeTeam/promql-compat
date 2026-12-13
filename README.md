@@ -74,6 +74,7 @@ go build -o bin/promql-compat ./cmd/promql-compat
 ```
 
 Output goes to `out/<timestamp>/` (`--out` to override): `REPORT.md`, `REPORT.html` and `results.json`.
+`--lang en,zh` also writes the reports in Chinese, as `REPORT.zh.md` and `REPORT.zh.html`.
 
 `--<product>-version` downloads the release for the current OS and architecture (GitHub release
 assets; OpenObserve: `downloads.openobserve.ai`), checks it against the published sha256 and caches
@@ -111,6 +112,7 @@ written time range, and until OpenObserve returns every written series.
 | `--greptime-config` | | GreptimeDB: config file passed with `-c` to a started instance (`--greptime-version`, `--greptime-bin`) |
 | `--explain-log` | | GreptimeDB: also run `TQL EXPLAIN` for every query on the same time grid and with the same headers, and write one JSON line per query to this file; if the plan fails with the headers, the plan without them is recorded too |
 | `--thanos-engine` | `prometheus` | Thanos: PromQL engine, `prometheus` or `thanos` |
+| `--lang` | `en` | Report languages, comma-separated: `en`, `zh`. Applies to run reports, `--rerender`, `-compare-html` and `-matrix`. Files in Chinese get `.zh` before the extension |
 
 Other modes:
 
@@ -121,6 +123,9 @@ Other modes:
 # One page showing how compatibility changes over two or more runs, oldest first: rates per run,
 # cases fixed and regressed between consecutive runs, and the constructs that changed most.
 ./bin/promql-compat -compare-html out/history.html out/a/results.json out/b/results.json out/c/results.json
+
+# Runs of different targets side by side: MATRIX.md and MATRIX.html in the given directory.
+./bin/promql-compat -matrix out/matrix --lang en,zh out/greptimedb/results.json out/mimir/results.json out/vm/results.json
 
 # Regenerate REPORT.md and REPORT.html from results.json.
 ./bin/promql-compat --rerender out/a/results.json
@@ -156,6 +161,20 @@ per corpus file or query template, and every in-scope failure with its first fai
 failed cases into `__name__`-only and other failures, the constructs with the lowest pass rates,
 and per suite the failure causes, excluded tags and top failure signatures. The full failure list
 is only in `REPORT.md`.
+
+`-matrix` compares runs of different targets without an order:
+
+- the outcome of each run per suite, and the strict and `__name__`-ignoring rates; a suite a run
+  did not run shows as *not run*;
+- the pass rate of each construct per run, counted over the suites every run has, so that every
+  run is measured on the same cases; the HTML page shows the constructs with at least 10 cases in
+  every run and the lowest pass rates first, `MATRIX.md` all of them;
+- the cases that fail in at least two runs and in at least half of the runs that have them in
+  scope, which can point at the reference or the harness rather than at the targets;
+- per run, the failure causes and top failure signatures.
+
+Runs whose harness revision, reference, corpus file filter or fuzz settings differ from the first
+run are flagged.
 
 ## Reproducing a run
 

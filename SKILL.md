@@ -1,6 +1,6 @@
 ---
 name: promql-compat
-description: Run the PromQL compatibility harness against GreptimeDB or VictoriaMetrics, compare two runs, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
+description: Run the PromQL compatibility harness against GreptimeDB, VictoriaMetrics, Mimir, Thanos or OpenObserve, compare runs over versions or across targets, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
 ---
 
 # Running promql-compat
@@ -92,6 +92,19 @@ It has the rate per suite and run, the fixed and regressed cases between consecu
 constructs whose pass rate changed most from the first run to the last. A callout marks pairs run
 with a different configuration. Run every version with the same harness revision and fuzz settings
 before comparing them.
+
+To compare different targets, write a side-by-side report from their runs:
+
+```bash
+./bin/promql-compat -matrix out/matrix out/greptimedb/results.json out/mimir/results.json out/vm/results.json
+```
+
+It writes `MATRIX.md` and `MATRIX.html`: the rates per run and suite, the pass rate per construct
+over the suites every run has, the cases failing on most targets (check those against the
+reference before blaming a target), and per run the failure causes and top signatures.
+
+`--lang en,zh` writes every report also in Chinese (`REPORT.zh.md`, `MATRIX.zh.html`, ...); it
+applies to runs, `--rerender`, `-compare-html` and `-matrix`.
 
 ## Investigate a failing query
 

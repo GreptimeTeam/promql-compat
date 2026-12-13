@@ -77,10 +77,10 @@ func coverageTable(names []string, m map[string][]result.Case) []coverageRow {
 	return rows
 }
 
-func coverage(w func(string, ...any), names []string, m map[string][]result.Case) {
-	w("## Coverage\n\n")
-	w("In-scope cases per construct, as *passed/total (data)*, where *data* counts passed cases with at least one non-empty result.\n\n")
-	w("| Construct |")
+func coverage(w func(string, ...any), t tr, names []string, m map[string][]result.Case) {
+	w("## %s\n\n", t.T("Coverage"))
+	w("%s\n\n", t.T("In-scope cases per construct, as *passed/total (data)*, where *data* counts passed cases with at least one non-empty result."))
+	w("| %s |", t.T("Construct"))
 	for _, n := range names {
 		w(" %s |", n)
 	}
