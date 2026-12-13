@@ -72,8 +72,12 @@ type Endpoint struct {
 	HTTP   *http.Client
 	// SendHistograms controls whether native histogram samples are written.
 	SendHistograms bool
-	// Header is added to every query request.
+	// Header is added to every request, e.g. credentials or a tenant.
 	Header http.Header
+	// QueryHeader is added to query requests only.
+	QueryHeader http.Header
+	// AfterWrite, when set, is called with every batch the server accepted.
+	AfterWrite func(ts []prompb.TimeSeries)
 	// AfterQuery, when set, is called after every query with the query and
 	// its start, end and step as sent (instant: start = end = time, step 1s).
 	AfterQuery func(ctx context.Context, q, start, end, step string)
@@ -153,6 +157,7 @@ func (e *Endpoint) writeOnce(ctx context.Context, ts []prompb.TimeSeries) error 
 	hreq.Header.Set("Content-Type", "application/x-protobuf")
 	hreq.Header.Set("Content-Encoding", "snappy")
 	hreq.Header.Set("X-Prometheus-Remote-Write-Version", "0.1.0")
+	addHeader(hreq.Header, e.Header)
 	resp, err := e.HTTP.Do(hreq)
 	if err != nil {
 		return err
@@ -162,7 +167,18 @@ func (e *Endpoint) writeOnce(ctx context.Context, ts []prompb.TimeSeries) error 
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("remote write to %s: %s: %s", u, resp.Status, strings.TrimSpace(string(body)))
 	}
+	if e.AfterWrite != nil {
+		e.AfterWrite(ts)
+	}
 	return nil
+}
+
+func addHeader(dst, src http.Header) {
+	for k, vs := range src {
+		for _, v := range vs {
+			dst.Add(k, v)
+		}
+	}
 }
 
 // FormatTime renders a millisecond timestamp the way Prometheus clients do.
@@ -222,11 +238,8 @@ func (e *Endpoint) query(ctx context.Context, path string, v url.Values) (*Resul
 		return nil, err
 	}
 	hreq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	for k, vs := range e.Header {
-		for _, v := range vs {
-			hreq.Header.Add(k, v)
-		}
-	}
+	addHeader(hreq.Header, e.Header)
+	addHeader(hreq.Header, e.QueryHeader)
 	resp, err := e.HTTP.Do(hreq)
 	if err != nil {
 		return nil, err

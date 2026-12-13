@@ -160,6 +160,14 @@ func (r *Runner) RunFile(ctx context.Context, name, content string) ([]result.Ca
 
 // sync copies the local storage into a fresh database on the target.
 func (fr *fileRun) sync() {
+	// Evals only query the newest database. A file can have dozens of loads,
+	// and some targets run processes per database.
+	if !fr.r.KeepData {
+		for _, db := range fr.dbs {
+			_ = fr.r.Target.DropDB(context.Background(), db)
+		}
+		fr.dbs = fr.dbs[:0]
+	}
 	fr.gen++
 	fr.dirty = false
 	fr.db = fmt.Sprintf("%s_%s_%d", fr.r.RunID, reSanitize.ReplaceAllString(strings.TrimSuffix(fr.file, ".test"), "_"), fr.gen)

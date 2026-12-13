@@ -4,12 +4,14 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/GreptimeTeam/promql-compat)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Measures PromQL compatibility of GreptimeDB and VictoriaMetrics against the Prometheus 3.15.0
+Measures PromQL compatibility of GreptimeDB, VictoriaMetrics, Grafana Mimir, Thanos and OpenObserve
+against the Prometheus 3.15.0
 engine (Go module `github.com/prometheus/prometheus` v0.315.0, embedded) and writes a report with
 compatibility rates. Each run measures one target.
 
 Data reaches both sides through Prometheus remote write. Targets are queried through their
-Prometheus HTTP API (GreptimeDB: `/v1/prometheus/api/v1`, VictoriaMetrics: `/api/v1`); the
+Prometheus HTTP API (GreptimeDB: `/v1/prometheus/api/v1`, VictoriaMetrics and Thanos: `/api/v1`,
+Mimir: `/prometheus/api/v1`, OpenObserve: `/api/<org>/prometheus/api/v1`); the
 reference is an in-process server built from the Prometheus remote write receiver, TSDB, PromQL
 engine and API JSON codec, exposing the same API. The same HTTP client is used for all of them.
 
@@ -47,10 +49,25 @@ go build -o bin/promql-compat ./cmd/promql-compat
 ./bin/promql-compat --greptime-bin /path/to/greptime --label my-branch
 ./bin/promql-compat --greptime-url http://127.0.0.1:4000
 
+# GreptimeDB with Narthex storage and the native PromQL engine (v1.4+), selected on remote write
+# and query requests.
+./bin/promql-compat --greptime-version v1.4.0-beta.1 --greptime-params experimental_narthex=true
+
 # VictoriaMetrics single-node, downloaded or local, on port 4600. The corpus suite is not
 # supported (see Limitations).
-./bin/promql-compat --vm-version v1.153.0 --suites compliance,fuzz
+./bin/promql-compat --vm-version v1.158.0 --suites compliance,fuzz
 ./bin/promql-compat --vm-bin /path/to/victoria-metrics-prod --suites compliance,fuzz
+
+# Grafana Mimir, monolithic, on ports 4600-4601.
+./bin/promql-compat --mimir-version mimir-3.2.7
+
+# Thanos: a receive and a query process per dataset, 6 ports each from 4600 on. The Thanos
+# PromQL engine runs with fallback to the Prometheus engine disabled.
+./bin/promql-compat --thanos-version v0.42.5
+./bin/promql-compat --thanos-version v0.42.5 --thanos-engine thanos
+
+# OpenObserve single node on ports 4600-4601. The corpus suite is not supported.
+./bin/promql-compat --openobserve-version v1.2.0 --suites compliance,fuzz
 
 # Harness self-check: the reference against itself. Exits with status 1 if an in-scope case fails.
 ./bin/promql-compat --control
@@ -58,15 +75,27 @@ go build -o bin/promql-compat ./cmd/promql-compat
 
 Output goes to `out/<timestamp>/` (`--out` to override): `REPORT.md`, `REPORT.html` and `results.json`.
 
-`--greptime-version` and `--vm-version` download the release tarball for the current OS and
-architecture from GitHub, check it against the published sha256 and cache the binary under the
-user cache directory (`promql-compat/<product>-<tag>-<os>-<arch>/`). Exactly one target flag is
-required.
+`--<product>-version` downloads the release for the current OS and architecture (GitHub release
+assets; OpenObserve: `downloads.openobserve.ai`), checks it against the published sha256 and caches
+the binary under the user cache directory (`promql-compat/<product>-<tag>-<os>-<arch>/`). The Mimir
+tag includes its `mimir-` prefix. Exactly one target flag is required.
 
 VictoriaMetrics is started with `-retentionPeriod=100y` (the demo dataset is dated 2026-02-28,
 outside the default 1 month retention) and `-search.disableCache`. After loading a dataset the
 harness calls `/internal/force_flush`; written samples are not searchable before that. The
 compliance and fuzz suites share one load of the demo dataset.
+
+Started targets get the flags below besides addresses and storage paths. Other settings, including
+the query engine, keep their defaults. The report header lists them.
+
+| Target | Datasets | Settings |
+|---|---|---|
+| Mimir | One tenant per dataset (`X-Scope-OrgID`) | `-ingester.out-of-order-time-window=87600h` (series are written one after another; the default rejects samples 1h older than the newest one), ingestion rate limit 1e9 with burst 1e9, `-querier.query-ingesters-within=0` (the default 13h excludes both datasets) |
+| Thanos | A receive and a query process per dataset | receive: `--tsdb.out-of-order.time-window=87600h`, `--tsdb.retention=0d` (retention deletes tenants older than 15 days by wall clock); query: `--query.replica-label` for `tenant_id` and `receive_replica`, `--no-query.partial-response`, `--endpoint.info-timeout=500ms` |
+| OpenObserve | One organization per dataset, basic auth | `ZO_MAX_FILE_RETENTION_TIME`, `ZO_FILE_PUSH_INTERVAL` and `ZO_MEM_PERSIST_INTERVAL` at 1 (PromQL reads older samples only from storage files), `ZO_RESULT_CACHE_ENABLED=false`, `ZO_FORMAT_STREAM_NAME_TO_LOWERCASE=false` |
+
+After loading a dataset the harness waits until Thanos query routes to the receive store for the
+written time range, and until OpenObserve returns every written series.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -75,8 +104,13 @@ compliance and fuzz suites share one load of the demo dataset.
 | `--fuzz-count`, `--fuzz-seed` | `2000`, `1` | Fuzz size and seed; the same seed and harness revision yield the same query sequence |
 | `--shrink` | `true` | Fuzz: shrink failing queries (slow; does not affect rates) |
 | `--parallel` | `8` | Concurrent cases (corpus: concurrent files) |
-| `--port` | `4600` | First port of a started target: GreptimeDB uses 4 consecutive ports, VictoriaMetrics 1; the run aborts if any is busy |
+| `--port` | `4600` | First port of a started target: GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, Thanos 6 per dataset; the run aborts if any is busy |
 | `--keep-data` | `false` | Keep the created databases and the data directory of a started target |
+| `--greptime-params` | | GreptimeDB: URL query parameters (`k=v&k2=v2`) added to every remote write and query request |
+| `--greptime-header` | | GreptimeDB: `Name: value` header added to every query request; remote write requests are not affected |
+| `--greptime-config` | | GreptimeDB: config file passed with `-c` to a started instance (`--greptime-version`, `--greptime-bin`) |
+| `--explain-log` | | GreptimeDB: also run `TQL EXPLAIN` for every query on the same time grid and with the same headers, and write one JSON line per query to this file; if the plan fails with the headers, the plan without them is recorded too |
+| `--thanos-engine` | `prometheus` | Thanos: PromQL engine, `prometheus` or `thanos` |
 
 Other modes:
 
@@ -136,6 +170,9 @@ only one run or in scope in only one; those cases are not compared.
 - VictoriaMetrics rejects samples before 1970-01-02, and the corpus loads its data from the epoch,
   so the `corpus` suite and `--probe-data` are not supported for it. Its HTTP API has no dataset
   isolation; each run starts a private instance.
+- OpenObserve reads remote write timestamps before 1971 as seconds, and query times with a
+  fraction or at 0 differently, so the `corpus` suite and `--probe-data` are not supported for it.
+  It stores no NaN samples and stores ±Inf as ±MaxFloat64; these differences count as failures.
 - `compliance` and `fuzz` compare floats with a relative tolerance of 1e-10, or 1e-6 for queries
   using `deriv`, `predict_linear`, `stddev`, `stdvar` or their `_over_time` forms, where equivalent
   implementations differ by up to 4e-8. In those queries a difference elsewhere below 1e-6 passes,

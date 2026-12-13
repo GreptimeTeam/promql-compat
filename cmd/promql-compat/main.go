@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -32,8 +33,15 @@ func main() {
 		greptimeURL = flag.String("greptime-url", "", "use an already running GreptimeDB at this HTTP base URL")
 		vmBin       = flag.String("vm-bin", "", "start this VictoriaMetrics single-node binary as the target (private data dir)")
 		vmVer       = flag.String("vm-version", "", "download this VictoriaMetrics release (e.g. v1.153.0) and start it as the target")
+		mimirBin    = flag.String("mimir-bin", "", "start this Mimir binary as the target (monolithic, private data dir)")
+		mimirVer    = flag.String("mimir-version", "", "download this Mimir release (GitHub tag, e.g. mimir-3.2.7) and start it as the target")
+		thanosBin   = flag.String("thanos-bin", "", "start this Thanos binary as the target (receive + query per dataset)")
+		thanosVer   = flag.String("thanos-version", "", "download this Thanos release (e.g. v0.42.5) and start it as the target")
+		thanosEng   = flag.String("thanos-engine", "prometheus", "Thanos: PromQL engine, prometheus or thanos (without fallback)")
+		o2Bin       = flag.String("openobserve-bin", "", "start this OpenObserve binary as the target (private data dir)")
+		o2Ver       = flag.String("openobserve-version", "", "download this OpenObserve release (e.g. v1.2.0) and start it as the target")
 		control     = flag.Bool("control", false, "run against the in-process Prometheus (harness self-check)")
-		port        = flag.Int("port", 4600, "first port of a started target (GreptimeDB uses 4 consecutive ports, VictoriaMetrics 1)")
+		port        = flag.Int("port", 4600, "first port of a started target (GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, Thanos 6 per dataset)")
 		suites      = flag.String("suites", "corpus,compliance,fuzz", "comma-separated suites to run")
 		filter      = flag.String("files", "", "corpus: only files whose name contains this substring")
 		outDir      = flag.String("out", "", "output directory (default out/<timestamp>)")
@@ -48,6 +56,7 @@ func main() {
 		probeData   = flag.String("probe-data", "", "probe: promqltest file whose load commands replace the demo dataset (times then count from 0)")
 		gtConfig    = flag.String("greptime-config", "", "config file passed with -c to a started GreptimeDB")
 		gtHeader    = flag.String("greptime-header", "", "GreptimeDB: extra 'Name: value' header on every query request")
+		gtParams    = flag.String("greptime-params", "", "GreptimeDB: extra URL query parameters ('k=v&k2=v2') on every remote write and query request")
 		explainLog  = flag.String("explain-log", "", "GreptimeDB: also plan every query with TQL EXPLAIN and append JSON lines to this file")
 	)
 	rerender := flag.String("rerender", "", "rewrite REPORT.md and REPORT.html next to this results.json and exit")
@@ -106,20 +115,34 @@ func main() {
 	}
 
 	sources := 0
-	for _, set := range []bool{*control, *greptimeBin != "", *greptimeVer != "", *greptimeURL != "", *vmBin != "", *vmVer != ""} {
+	for _, set := range []bool{*control, *greptimeBin != "", *greptimeVer != "", *greptimeURL != "", *vmBin != "", *vmVer != "",
+		*mimirBin != "", *mimirVer != "", *thanosBin != "", *thanosVer != "", *o2Bin != "", *o2Ver != ""} {
 		if set {
 			sources++
 		}
 	}
 	if sources != 1 {
-		log.Fatal("exactly one of --control, --greptime-bin, --greptime-version, --greptime-url, --vm-bin, --vm-version is required")
+		log.Fatal("exactly one of --control, --greptime-bin, --greptime-version, --greptime-url, --vm-bin, --vm-version, " +
+			"--mimir-bin, --mimir-version, --thanos-bin, --thanos-version, --openobserve-bin, --openobserve-version is required")
+	}
+	if *greptimeBin == "" && *greptimeVer == "" && *greptimeURL == "" &&
+		(*gtConfig != "" || *gtHeader != "" || *gtParams != "" || *explainLog != "") {
+		log.Fatal("--greptime-config, --greptime-header, --greptime-params and --explain-log need a GreptimeDB target")
+	}
+	if *greptimeURL != "" && *gtConfig != "" {
+		log.Fatal("--greptime-config applies to a started GreptimeDB, not --greptime-url")
+	}
+	noCorpus := func(why string) {
+		if *probeData != "" || (*probeQuery == "" && slices.Contains(suiteNames, "corpus")) {
+			log.Fatal(why + "; the corpus suite and --probe-data are not supported")
+		}
 	}
 	if *vmBin != "" || *vmVer != "" {
-		// VictoriaMetrics rejects samples before 1970-01-02; the corpus loads
-		// its data from the epoch.
-		if *probeData != "" || (*probeQuery == "" && slices.Contains(suiteNames, "corpus")) {
-			log.Fatal("VictoriaMetrics accepts samples from 1970-01-02 only; the corpus suite and --probe-data are not supported")
-		}
+		// The corpus loads its data from the epoch.
+		noCorpus("VictoriaMetrics accepts samples from 1970-01-02 only")
+	}
+	if *o2Bin != "" || *o2Ver != "" {
+		noCorpus("OpenObserve reads remote write timestamps before 1971 as seconds and evaluates queries at time 0 at the current time")
 	}
 	fetch := func(product, tag string) string {
 		log.Printf("fetching %s %s", product, tag)
@@ -135,6 +158,15 @@ func main() {
 	}
 	if *vmVer != "" {
 		*vmBin = fetch("victoriametrics", *vmVer)
+	}
+	if *mimirVer != "" {
+		*mimirBin = fetch("mimir", *mimirVer)
+	}
+	if *thanosVer != "" {
+		*thanosBin = fetch("thanos", *thanosVer)
+	}
+	if *o2Ver != "" {
+		*o2Bin = fetch("openobserve", *o2Ver)
 	}
 	started := func(proc *target.Process) {
 		// log.Fatal skips deferred calls; never leave the server running.
@@ -171,12 +203,12 @@ func main() {
 		defer proc.Stop()
 		started(proc)
 		g := target.NewGreptime(proc.HTTP)
-		configureGreptime(g, *gtHeader, *explainLog)
+		configureGreptime(g, *gtHeader, *gtParams, *explainLog)
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *greptimeURL != "":
 		g := target.NewGreptime(*greptimeURL)
-		configureGreptime(g, *gtHeader, *explainLog)
+		configureGreptime(g, *gtHeader, *gtParams, *explainLog)
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *vmBin != "":
@@ -193,6 +225,51 @@ func main() {
 		started(proc)
 		tgt = target.NewVM(proc.HTTP)
 		version = v + " " + strings.Join(target.VMFlags, " ")
+	case *mimirBin != "":
+		work, _ := filepath.Abs(*outDir)
+		proc, err := target.LaunchMimir(ctx, *mimirBin, *port, work, *keepData)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer proc.Stop()
+		started(proc)
+		m := target.NewMimir(proc.HTTP)
+		v, err := m.Version(ctx)
+		if err != nil {
+			fatal(fmt.Sprintf("mimir buildinfo: %v", err))
+		}
+		tgt = m
+		version = v + " " + strings.Join(target.MimirFlags, " ")
+	case *thanosBin != "":
+		v, err := target.ThanosVersion(*thanosBin)
+		if err != nil {
+			log.Fatalf("%s --version: %v", *thanosBin, err)
+		}
+		work, _ := filepath.Abs(*outDir)
+		t, err := target.NewThanos(*thanosBin, *port, work, *keepData, *thanosEng)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer t.Close()
+		stopOnFatal = t.Close
+		tgt = t
+		version = fmt.Sprintf("%s engine=%s receive: %s query: %s", v, *thanosEng,
+			strings.Join(target.ThanosReceiveFlags, " "),
+			strings.Join(append(append([]string{}, target.ThanosQueryFlags...), target.ThanosEngineFlags[*thanosEng]...), " "))
+	case *o2Bin != "":
+		v, err := target.OpenObserveVersion(*o2Bin)
+		if err != nil {
+			log.Fatalf("%s --version: %v", *o2Bin, err)
+		}
+		work, _ := filepath.Abs(*outDir)
+		proc, err := target.LaunchOpenObserve(ctx, *o2Bin, *port, work, *keepData)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer proc.Stop()
+		started(proc)
+		tgt = target.NewOpenObserve(proc.HTTP)
+		version = v + " " + strings.Join(target.OpenObserveEnv, " ")
 	}
 
 	if diffTgt == nil {
@@ -334,13 +411,23 @@ func runCorpus(ctx context.Context, tgt target.Target, runID, filter string, wor
 	return cases, ctx.Err()
 }
 
-func configureGreptime(g *target.Greptime, header, explainLog string) {
+func configureGreptime(g *target.Greptime, header, params, explainLog string) {
 	if header != "" {
 		name, value, ok := strings.Cut(header, ":")
 		if !ok {
 			log.Fatalf("--greptime-header %q: want 'Name: value'", header)
 		}
 		g.SetHeader(strings.TrimSpace(name), strings.TrimSpace(value))
+	}
+	if params != "" {
+		v, err := url.ParseQuery(params)
+		if err != nil {
+			log.Fatalf("--greptime-params %q: %v", params, err)
+		}
+		if v.Has("db") {
+			log.Fatal("--greptime-params: db is set by the harness")
+		}
+		g.SetParams(v)
 	}
 	if explainLog != "" {
 		f, err := os.OpenFile(explainLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)

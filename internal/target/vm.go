@@ -49,7 +49,7 @@ func (v *VM) DropDB(context.Context, string) error { return nil }
 
 // Ready flushes in-memory samples; until then they are not searchable.
 func (v *VM) Ready(ctx context.Context, _ string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.BaseURL+"/internal/force_flush", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.BaseURL+"/internal/force_flush", nil)
 	if err != nil {
 		return err
 	}

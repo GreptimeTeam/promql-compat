@@ -31,7 +31,7 @@ func addr(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
 // configFile, when not empty, is passed with -c.
 func LaunchGreptime(ctx context.Context, bin string, basePort int, workDir string, keepData bool, configFile string) (*Process, error) {
 	ports := []int{basePort, basePort + 1, basePort + 2, basePort + 3}
-	return launch(ctx, "greptime", workDir, ports, keepData, func(dataDir string) *exec.Cmd {
+	return launch(ctx, "greptime", workDir, ports, "/health", keepData, func(dataDir string) *exec.Cmd {
 		args := []string{"standalone", "start"}
 		if configFile != "" {
 			args = append(args, "-c", configFile)
@@ -55,16 +55,16 @@ var VMFlags = []string{"-retentionPeriod=100y", "-search.disableCache"}
 // LaunchVM starts a VictoriaMetrics single-node on port with a private
 // storage directory.
 func LaunchVM(ctx context.Context, bin string, port int, workDir string, keepData bool) (*Process, error) {
-	return launch(ctx, "victoriametrics", workDir, []int{port}, keepData, func(dataDir string) *exec.Cmd {
+	return launch(ctx, "victoriametrics", workDir, []int{port}, "/health", keepData, func(dataDir string) *exec.Cmd {
 		args := append([]string{"-storageDataPath", dataDir, "-httpListenAddr", addr(port)}, VMFlags...)
 		return exec.Command(bin, args...)
 	})
 }
 
 // launch starts the command built by cmdFor with a fresh data directory and
-// waits until GET /health on ports[0] succeeds. It refuses to start if any
+// waits until GET health on ports[0] succeeds. It refuses to start if any
 // port is taken, so a query can never reach a server the harness does not own.
-func launch(ctx context.Context, name, workDir string, ports []int, keepData bool, cmdFor func(dataDir string) *exec.Cmd) (*Process, error) {
+func launch(ctx context.Context, name, workDir string, ports []int, health string, keepData bool, cmdFor func(dataDir string) *exec.Cmd) (*Process, error) {
 	for _, p := range ports {
 		l, err := net.Listen("tcp", addr(p))
 		if err != nil {
@@ -101,7 +101,7 @@ func launch(ctx context.Context, name, workDir string, ports []int, keepData boo
 			p.Stop()
 			return nil, fmt.Errorf("%s did not become healthy in 120s; see %s", name, logPath)
 		}
-		if healthy(ctx, p.HTTP) {
+		if healthy(ctx, p.HTTP+health) {
 			break
 		}
 		time.Sleep(300 * time.Millisecond)
@@ -113,8 +113,8 @@ func launch(ctx context.Context, name, workDir string, ports []int, keepData boo
 	return p, nil
 }
 
-func healthy(ctx context.Context, base string) bool {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
+func healthy(ctx context.Context, url string) bool {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return false

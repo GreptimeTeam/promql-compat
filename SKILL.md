@@ -29,8 +29,11 @@ Exactly one target flag is required.
 | GreptimeDB release | `--greptime-version v1.2.1` | all |
 | GreptimeDB local build | `--greptime-bin /path/to/greptime` | all |
 | GreptimeDB already running | `--greptime-url http://127.0.0.1:4000` | all |
-| VictoriaMetrics release | `--vm-version v1.153.0` | `--suites compliance,fuzz` (required) |
+| VictoriaMetrics release | `--vm-version v1.158.0` | `--suites compliance,fuzz` (required) |
 | VictoriaMetrics local binary | `--vm-bin /path/to/victoria-metrics-prod` | `--suites compliance,fuzz` (required) |
+| Mimir release or binary | `--mimir-version mimir-3.2.7`, `--mimir-bin` | all |
+| Thanos release or binary | `--thanos-version v0.42.5`, `--thanos-bin`; `--thanos-engine thanos` for the Thanos engine | all |
+| OpenObserve release or binary | `--openobserve-version v1.2.0`, `--openobserve-bin` | `--suites compliance,fuzz` (required) |
 
 - Started targets use ports from `--port` (default 4600; GreptimeDB takes 4 consecutive ports,
   VictoriaMetrics 1). The run aborts if a port is busy; pick another `--port` when running
@@ -40,6 +43,14 @@ Exactly one target flag is required.
 - Fuzz shrinking dominates the run time. `--shrink=false` skips it; it does not change any rate,
   only drops the `minimized` queries.
 - Use `--label <branch or version>` so `-compare` output is readable.
+- GreptimeDB v1.4+ has Narthex storage and a native PromQL engine, both off by default. Measure them
+  with `--greptime-params experimental_narthex=true`, which goes on remote write and query requests.
+  `--greptime-header 'x-greptime-hints: query.experimental_native_promql=true'` enables only the
+  engine, over the default storage. A query the engine does not support fails with
+  `Native PromQL route declined this expression` instead of being planned by the old engine, so
+  those failures count against the rate. `--explain-log` records the plan of every query.
+- Thanos uses 6 ports per dataset and starts a process pair per corpus file; with `--parallel 8`
+  give it a port range of about 60 that nothing else uses.
 
 ## Read the result
 
@@ -90,7 +101,7 @@ Take the query and time from the failure in `REPORT.md` (fuzz failures also have
 ```bash
 # Demo dataset (compliance, fuzz): time is an offset from the dataset start, or from..to/step.
 ./bin/promql-compat --greptime-version v1.2.1 --probe 'rate(demo_cpu_usage_seconds_total[1m])' --probe-time 52m30s
-./bin/promql-compat --vm-version v1.153.0 --probe 'timestamp(demo_num_cpus)' --probe-time 40m..50m/30s
+./bin/promql-compat --vm-version v1.158.0 --probe 'timestamp(demo_num_cpus)' --probe-time 40m..50m/30s
 
 # Corpus failures: put the case's load blocks (the "repro" field in results.json) into a file;
 # times count from 0. Not supported for VictoriaMetrics.

@@ -41,6 +41,7 @@ type Greptime struct {
 	ep         client.Endpoint
 	explainLog io.Writer
 	explainMu  sync.Mutex
+	params     url.Values
 }
 
 func NewGreptime(baseURL string) *Greptime {
@@ -55,6 +56,9 @@ func NewGreptime(baseURL string) *Greptime {
 func (g *Greptime) Name() string { return "greptimedb" }
 func (g *Greptime) Endpoint(db string) *client.Endpoint {
 	ep := dbEndpoint(g.ep, db)
+	for k, vs := range g.params {
+		ep.Params[k] = append(ep.Params[k], vs...)
+	}
 	if g.explainLog != nil {
 		ep.AfterQuery = func(ctx context.Context, q, start, end, step string) {
 			g.explain(ctx, db, q, start, end, step)
@@ -63,12 +67,15 @@ func (g *Greptime) Endpoint(db string) *client.Endpoint {
 	return ep
 }
 
+// SetParams adds URL query parameters to every remote write and query request.
+func (g *Greptime) SetParams(v url.Values) { g.params = v }
+
 // SetHeader adds a header to every query request.
 func (g *Greptime) SetHeader(name, value string) {
-	if g.ep.Header == nil {
-		g.ep.Header = http.Header{}
+	if g.ep.QueryHeader == nil {
+		g.ep.QueryHeader = http.Header{}
 	}
-	g.ep.Header.Add(name, value)
+	g.ep.QueryHeader.Add(name, value)
 }
 
 // SetExplainLog makes every query also planned with TQL EXPLAIN on the same
@@ -91,7 +98,7 @@ func (g *Greptime) explain(ctx context.Context, db, q, start, end, step string) 
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	sql := fmt.Sprintf("TQL EXPLAIN (%s, %s, %s) %s", quote(start), quote(end), quote(step), q)
 	rec := explainRecord{DB: db, Query: q, Start: start, End: end, Step: step}
-	rec.Plan, rec.Error = g.explainPlan(ctx, db, sql, g.ep.Header)
+	rec.Plan, rec.Error = g.explainPlan(ctx, db, sql, g.ep.QueryHeader)
 	if rec.Error != "" {
 		rec.LegacyPlan, rec.LegacyError = g.explainPlan(ctx, db, sql, nil)
 	}
