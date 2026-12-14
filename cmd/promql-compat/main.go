@@ -116,6 +116,17 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// A target that dies mid-run would turn every later query into a
+	// transport failure counted against its rate; abort instead.
+	ctx, targetDied := context.WithCancelCause(ctx)
+	defer targetDied(nil)
+	watch := func(p *target.Process) {
+		go func() {
+			if err, ok := <-p.Crashed(); ok {
+				targetDied(err)
+			}
+		}()
+	}
 
 	if *outDir == "" {
 		*outDir = filepath.Join("out", time.Now().Format("20060102-150405"))
@@ -198,6 +209,7 @@ func main() {
 	started := func(proc *target.Process) {
 		// log.Fatal skips deferred calls; never leave the server running.
 		stopOnFatal = proc.Stop
+		watch(proc)
 		log.Printf("started pid %d at %s (log %s)", proc.Cmd.Process.Pid, proc.HTTP, proc.LogPath)
 	}
 
@@ -285,6 +297,7 @@ func main() {
 		}
 		defer t.Close()
 		stopOnFatal = t.Close
+		t.SetOnCrash(targetDied)
 		tgt = t
 		version = fmt.Sprintf("%s engine=%s receive: %s query: %s", v, *thanosEng,
 			strings.Join(target.ThanosReceiveFlags, " "),
@@ -298,7 +311,8 @@ func main() {
 			log.Fatalf("unknown --m3-engine %q", *m3Eng)
 		}
 		work, _ := filepath.Abs(*outDir)
-		proc, err := target.LaunchM3(ctx, *m3Bin, *port, work, *keepData, datagen.DemoStart)
+		block, bufferPast := target.M3Blocks(datagen.DemoStart)
+		proc, err := target.LaunchM3(ctx, *m3Bin, *port, work, *keepData, block, bufferPast)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -309,7 +323,6 @@ func main() {
 			fatal(err)
 		}
 		tgt = m
-		block, bufferPast := target.M3Blocks(datagen.DemoStart)
 		version = fmt.Sprintf("%s engine=%s namespace: block=retention=%s bufferPast=%s", v, *m3Eng, block, bufferPast)
 	case *o2Bin != "":
 		v, err := target.OpenObserveVersion(*o2Bin)
@@ -331,7 +344,11 @@ func main() {
 		diffTgt = tgt
 	}
 	if *probeQuery != "" {
-		if err := probe(ctx, diffTgt, runID, strings.Split(*probeQuery, ";;"), *probeTime, *probeData); err != nil {
+		err := probe(ctx, diffTgt, runID, strings.Split(*probeQuery, ";;"), *probeTime, *probeData)
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		if err != nil {
 			fatal(err)
 		}
 		if err := closeExplain(); err != nil {
@@ -357,6 +374,9 @@ func main() {
 		case "compliance", "fuzz":
 			if env == nil {
 				if env, err = newDiffEnv(ctx, diffTgt, runID, *keepData); err != nil {
+					if ctx.Err() != nil {
+						err = context.Cause(ctx)
+					}
 					fatal(fmt.Sprintf("load demo dataset: %v", err))
 				}
 				defer env.close()
@@ -364,6 +384,9 @@ func main() {
 			cases, err = env.run(ctx, s, *fuzzCount, *fuzzSeed, *workers, *minimize)
 		default:
 			fatal(fmt.Sprintf("unknown suite %q", s))
+		}
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
 		}
 		if err != nil {
 			fatal(fmt.Sprintf("suite %s: %v", s, err))

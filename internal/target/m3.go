@@ -54,7 +54,7 @@ db:
   httpClusterListenAddress: 127.0.0.1:{{.Port 5}}
   debugListenAddress: 127.0.0.1:{{.Port 6}}
   filesystem:
-    filePathPrefix: {{.Dir}}/db
+    filePathPrefix: {{.Path "db"}}
   discovery:
     type: config
     config:
@@ -63,12 +63,12 @@ db:
             service: m3db
             zone: embedded
             env: default_env
-            cacheDir: {{.Dir}}/kv
+            cacheDir: {{.Path "kv"}}
             etcdClusters:
               - zone: embedded
                 endpoints: [127.0.0.1:{{.Port 7}}]
       seedNodes:
-        rootDir: {{.Dir}}/etcd
+        rootDir: {{.Path "etcd"}}
         listenPeerUrls: [http://127.0.0.1:{{.Port 8}}]
         listenClientUrls: [http://127.0.0.1:{{.Port 7}}]
         initialAdvertisePeerUrls: [http://127.0.0.1:{{.Port 8}}]
@@ -85,6 +85,13 @@ type m3ConfigData struct {
 
 func (d m3ConfigData) Port(i int) int { return d.ports[i] }
 
+// Path returns a directory under Dir as a quoted YAML string: a plain
+// scalar would end at " #".
+func (d m3ConfigData) Path(sub string) (string, error) {
+	b, err := json.Marshal(filepath.Join(d.Dir, sub))
+	return string(b), err
+}
+
 // M3Blocks sizes the namespace for samples written since t: one block,
 // with a buffer past that makes every such sample a warm write. Cold writes
 // lose samples on reads until a restart, and every block in the retention
@@ -95,9 +102,9 @@ func M3Blocks(since time.Time) (block, bufferPast time.Duration) {
 }
 
 // LaunchM3 starts m3dbnode with an embedded etcd and coordinator on
-// port..port+8, then creates a namespace holding samples written since
-// `since` and a single-shard placement.
-func LaunchM3(ctx context.Context, bin string, port int, workDir string, keepData bool, since time.Time) (*Process, error) {
+// port..port+8, then creates a single-shard namespace with the block size
+// (also its retention) and buffer past from M3Blocks.
+func LaunchM3(ctx context.Context, bin string, port int, workDir string, keepData bool, block, bufferPast time.Duration) (*Process, error) {
 	ports := make([]int, 9)
 	for i := range ports {
 		ports[i] = port + i
@@ -125,7 +132,7 @@ func LaunchM3(ctx context.Context, bin string, port int, workDir string, keepDat
 	if err != nil {
 		return nil, err
 	}
-	if err := m3Setup(ctx, proc.HTTP, ports[2], since); err != nil {
+	if err := m3Setup(ctx, proc.HTTP, ports[2], block, bufferPast); err != nil {
 		proc.Stop()
 		return nil, err
 	}
@@ -136,8 +143,7 @@ const m3Namespace = "default"
 
 // m3Setup creates the namespace and placement, and waits until the shard is
 // available and the namespace ready.
-func m3Setup(ctx context.Context, base string, dbPort int, since time.Time) error {
-	block, bufferPast := M3Blocks(since)
+func m3Setup(ctx context.Context, base string, dbPort int, block, bufferPast time.Duration) error {
 	hours := func(d time.Duration) string { return fmt.Sprintf("%dh", int(d.Hours())) }
 	ns := map[string]any{
 		"name": m3Namespace,
@@ -194,6 +200,9 @@ func m3Ready(ctx context.Context, base string) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("placement: %s", resp.Status)
+	}
 	var p struct {
 		Placement struct {
 			Instances map[string]struct {
@@ -206,12 +215,17 @@ func m3Ready(ctx context.Context, base string) error {
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
 		return fmt.Errorf("decode placement: %w", err)
 	}
+	shards := 0
 	for _, in := range p.Placement.Instances {
 		for _, s := range in.Shards {
+			shards++
 			if s.State != "AVAILABLE" {
 				return fmt.Errorf("shard %s", s.State)
 			}
 		}
+	}
+	if shards != 1 {
+		return fmt.Errorf("placement has %d shards, want 1", shards)
 	}
 	_, err = m3Post(ctx, base+"/api/v1/services/m3db/namespace/ready", map[string]any{"name": m3Namespace})
 	return err

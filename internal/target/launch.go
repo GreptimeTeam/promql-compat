@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -21,8 +22,15 @@ type Process struct {
 	HTTP     string
 	LogPath  string
 	KeepData bool
-	exited   chan error
+	done     chan struct{} // closed when the process has exited
+	waitErr  error         // set before done is closed
+	stopping atomic.Bool
+	crashed  chan error
 }
+
+// Crashed receives the exit status if the process exits other than through
+// Stop, and is closed without a value if Stop ended it.
+func (p *Process) Crashed() <-chan error { return p.crashed }
 
 func addr(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
 
@@ -90,14 +98,21 @@ func launch(ctx context.Context, name, workDir string, ports []int, health strin
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	p := &Process{Cmd: cmd, DataDir: dataDir, HTTP: "http://" + addr(ports[0]), LogPath: logPath, KeepData: keepData, exited: exited}
+	p := &Process{Cmd: cmd, DataDir: dataDir, HTTP: "http://" + addr(ports[0]), LogPath: logPath, KeepData: keepData,
+		done: make(chan struct{}), crashed: make(chan error, 1)}
+	go func() {
+		p.waitErr = cmd.Wait()
+		close(p.done)
+		if !p.stopping.Load() {
+			p.crashed <- fmt.Errorf("%s exited (%v); see %s", name, p.waitErr, logPath)
+		}
+		close(p.crashed)
+	}()
 	deadline := time.Now().Add(120 * time.Second)
 	for {
 		select {
-		case err := <-exited:
-			return nil, fmt.Errorf("%s exited during startup (%v); see %s", name, err, logPath)
+		case <-p.done:
+			return nil, fmt.Errorf("%s exited during startup (%v); see %s", name, p.waitErr, logPath)
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -149,10 +164,11 @@ func verifyOwner(port, pid int) error {
 // Stop terminates the process and, unless KeepData, removes its data
 // directory; the log is kept.
 func (p *Process) Stop() {
+	p.stopping.Store(true)
 	if p.Cmd.Process != nil {
 		_ = syscall.Kill(-p.Cmd.Process.Pid, syscall.SIGTERM)
 		select {
-		case <-p.exited:
+		case <-p.done:
 		case <-time.After(15 * time.Second):
 			_ = syscall.Kill(-p.Cmd.Process.Pid, syscall.SIGKILL)
 		}

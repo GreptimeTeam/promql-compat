@@ -59,7 +59,13 @@ type Thanos struct {
 	mu   sync.Mutex
 	sets map[string]*thanosSet
 	used map[int]bool
+
+	onCrash func(error)
 }
+
+// SetOnCrash makes f get the exit status of any process that exits other
+// than through DropDB or Close.
+func (t *Thanos) SetOnCrash(f func(error)) { t.onCrash = f }
 
 type thanosSet struct {
 	receive, query *Process
@@ -134,6 +140,15 @@ func (t *Thanos) start(ctx context.Context, slot int) (*thanosSet, error) {
 	if err != nil {
 		receive.Stop()
 		return nil, err
+	}
+	if t.onCrash != nil {
+		for _, p := range []*Process{receive, query} {
+			go func() {
+				if err, ok := <-p.Crashed(); ok {
+					t.onCrash(err)
+				}
+			}()
+		}
 	}
 	s := &thanosSet{receive: receive, query: query, slot: slot, minT: math.MaxInt64}
 	s.ep = client.Endpoint{
