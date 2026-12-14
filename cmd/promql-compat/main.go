@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -123,6 +124,9 @@ func main() {
 	var suiteNames []string
 	for _, s := range strings.Split(*suites, ",") {
 		if s = strings.TrimSpace(s); s != "" {
+			if slices.Contains(suiteNames, s) {
+				log.Fatalf("--suites: %s is listed twice", s)
+			}
 			suiteNames = append(suiteNames, s)
 		}
 	}
@@ -192,7 +196,8 @@ func main() {
 		version string
 		// In control mode the diff suites compare the server profile with
 		// itself; the corpus needs the test profile its expectations assume.
-		diffTgt target.Target
+		diffTgt      target.Target
+		closeExplain = func() error { return nil }
 	)
 	switch {
 	case *control:
@@ -216,12 +221,17 @@ func main() {
 		defer proc.Stop()
 		started(proc)
 		g := target.NewGreptime(proc.HTTP)
-		configureGreptime(g, *gtHeader, *gtParams, *explainLog)
+		if closeExplain, err = configureGreptime(g, *gtHeader, *gtParams, *explainLog); err != nil {
+			fatal(err)
+		}
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *greptimeURL != "":
 		g := target.NewGreptime(*greptimeURL)
-		configureGreptime(g, *gtHeader, *gtParams, *explainLog)
+		var err error
+		if closeExplain, err = configureGreptime(g, *gtHeader, *gtParams, *explainLog); err != nil {
+			fatal(err)
+		}
 		tgt = g
 		version, _ = g.Version(ctx)
 	case *vmBin != "":
@@ -292,6 +302,9 @@ func main() {
 		if err := probe(ctx, diffTgt, runID, strings.Split(*probeQuery, ";;"), *probeTime, *probeData); err != nil {
 			fatal(err)
 		}
+		if err := closeExplain(); err != nil {
+			fatal(err)
+		}
 		return
 	}
 	rep := &report.Report{
@@ -338,6 +351,9 @@ func main() {
 	}
 	fmt.Print(rep.Summary())
 	fmt.Printf("\nreport: %s\n", strings.Join(written, "\n        "))
+	if err := closeExplain(); err != nil {
+		fatal(err)
+	}
 	if *control {
 		for i := range rep.Cases {
 			if c := &rep.Cases[i]; !c.Excluded() && !c.Status.Passed() {
@@ -416,47 +432,82 @@ func runCorpus(ctx context.Context, tgt target.Target, runID, filter string, wor
 	}
 	r := &corpus.Runner{Target: tgt, RunID: runID, KeepData: keep}
 	perFile := make([][]result.Case, len(files))
-	errs := make([]error, len(files))
+	// The first failure aborts the remaining files; the others then fail on
+	// the cancelled context, so only the first error is the cause.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu       sync.Mutex
+		firstErr error
+	)
 	par.Do(len(files), workers, func(i int) {
 		content, err := corpus.ReadFile(files[i])
 		if err == nil {
-			perFile[i], err = r.RunFile(ctx, files[i], content)
+			perFile[i], err = r.RunFile(runCtx, files[i], content)
 		}
-		errs[i] = err
+		if err != nil {
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = err
+				cancel()
+			}
+			mu.Unlock()
+		}
 	})
+	if firstErr != nil {
+		return nil, firstErr
+	}
 	var cases []result.Case
 	for i := range files {
-		if errs[i] != nil {
-			return nil, errs[i]
-		}
 		cases = append(cases, perFile[i]...)
 	}
 	return cases, ctx.Err()
 }
 
-func configureGreptime(g *target.Greptime, header, params, explainLog string) {
+// configureGreptime applies the GreptimeDB flags to g. The returned function
+// closes the explain log and reports any error writing it.
+func configureGreptime(g *target.Greptime, header, params, explainLog string) (func() error, error) {
+	var name, value string
 	if header != "" {
-		name, value, ok := strings.Cut(header, ":")
+		var ok bool
+		name, value, ok = strings.Cut(header, ":")
 		if !ok {
-			log.Fatalf("--greptime-header %q: want 'Name: value'", header)
+			return nil, fmt.Errorf("--greptime-header %q: want 'Name: value'", header)
 		}
-		g.SetHeader(strings.TrimSpace(name), strings.TrimSpace(value))
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		g.SetHeader(name, value)
 	}
 	if params != "" {
 		v, err := url.ParseQuery(params)
 		if err != nil {
-			log.Fatalf("--greptime-params %q: %v", params, err)
+			return nil, fmt.Errorf("--greptime-params %q: %v", params, err)
 		}
 		if v.Has("db") {
-			log.Fatal("--greptime-params: db is set by the harness")
+			return nil, fmt.Errorf("--greptime-params: db is set by the harness")
+		}
+		// EXPLAIN passes experimental_narthex in x-greptime-hints, which makes
+		// the server ignore x-greptime-hint-* headers.
+		if v.Has("experimental_narthex") && strings.HasPrefix(strings.ToLower(name), "x-greptime-hint-") {
+			return nil, fmt.Errorf("--greptime-header %s: use x-greptime-hints with experimental_narthex", name)
 		}
 		g.SetParams(v)
 	}
-	if explainLog != "" {
-		f, err := os.OpenFile(explainLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			log.Fatal(err)
-		}
-		g.SetExplainLog(f)
+	if explainLog == "" {
+		return func() error { return nil }, nil
 	}
+	f, err := os.OpenFile(explainLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	g.SetExplainLog(f)
+	return func() error {
+		werr := g.ExplainErr()
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			return fmt.Errorf("--explain-log: %w", werr)
+		}
+		return nil
+	}, nil
 }

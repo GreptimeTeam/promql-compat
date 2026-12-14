@@ -146,10 +146,10 @@ func matrixOf(reps []*Report) matrixData {
 	return d
 }
 
-// matrixConstructs sums each construct over the suites every run has, so the
-// runs are measured on the same cases. all has every construct some run
-// uses; lowest has those with enough cases in every run and a failure in
-// some, lowest minimum pass rate first.
+// matrixConstructs sums each construct over the suites every run has, so
+// runs with the same configuration are measured on the same cases. all has
+// every construct some run uses; lowest has those with enough cases in every
+// run and a failure in some, lowest minimum pass rate first.
 func matrixConstructs(byRun []map[string][]result.Case, common []string) (all, lowest []matrixConstruct) {
 	if len(common) == 0 {
 		return nil, nil

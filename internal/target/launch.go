@@ -65,6 +65,9 @@ func LaunchVM(ctx context.Context, bin string, port int, workDir string, keepDat
 // waits until GET health on ports[0] succeeds. It refuses to start if any
 // port is taken, so a query can never reach a server the harness does not own.
 func launch(ctx context.Context, name, workDir string, ports []int, health string, keepData bool, cmdFor func(dataDir string) *exec.Cmd) (*Process, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, p := range ports {
 		l, err := net.Listen("tcp", addr(p))
 		if err != nil {
@@ -104,7 +107,12 @@ func launch(ctx context.Context, name, workDir string, ports []int, health strin
 		if healthy(ctx, p.HTTP+health) {
 			break
 		}
-		time.Sleep(300 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			p.Stop()
+			return nil, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 	if err := verifyOwner(ports[0], cmd.Process.Pid); err != nil {
 		p.Stop()

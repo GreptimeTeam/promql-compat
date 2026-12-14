@@ -35,9 +35,9 @@
     {{template "outcome-bar" .}}
     <div class="t"><b>{{printf "%.1f" (pct .Strict.Passed .Strict.Total)}}%</b> · {{tp "%d cases" .Strict.Total}}</div>
     {{- else}}
-    <div class="dim">{{t "no in-scope cases"}}</div><div></div>
+    <div class="dim">{{t "no in-scope cases"}}</div><div class="t"></div>
     {{- end}}{{else}}
-    <div class="dim">{{t "not run"}}</div><div></div>
+    <div class="dim">{{t "not run"}}</div><div class="t"></div>
     {{- end}}
   {{- end}}
   </div>

@@ -41,6 +41,7 @@ type Greptime struct {
 	ep         client.Endpoint
 	explainLog io.Writer
 	explainMu  sync.Mutex
+	explainErr error // first failed write to explainLog
 	params     url.Values
 }
 
@@ -98,14 +99,55 @@ func (g *Greptime) explain(ctx context.Context, db, q, start, end, step string) 
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	sql := fmt.Sprintf("TQL EXPLAIN (%s, %s, %s) %s", quote(start), quote(end), quote(step), q)
 	rec := explainRecord{DB: db, Query: q, Start: start, End: end, Step: step}
-	rec.Plan, rec.Error = g.explainPlan(ctx, db, sql, g.ep.QueryHeader)
+	rec.Plan, rec.Error = g.explainPlan(ctx, db, sql, g.sqlHeader())
 	if rec.Error != "" {
 		rec.LegacyPlan, rec.LegacyError = g.explainPlan(ctx, db, sql, nil)
 	}
 	b, _ := json.Marshal(rec)
 	g.explainMu.Lock()
 	defer g.explainMu.Unlock()
-	_, _ = g.explainLog.Write(append(b, '\n'))
+	if g.explainErr == nil {
+		_, g.explainErr = g.explainLog.Write(append(b, '\n'))
+	}
+}
+
+// ExplainErr returns the first error writing the explain log.
+func (g *Greptime) ExplainErr() error {
+	g.explainMu.Lock()
+	defer g.explainMu.Unlock()
+	return g.explainErr
+}
+
+const (
+	hintsHeader       = "X-Greptime-Hints"
+	nativePromQLHint  = "query.experimental_native_promql"
+	narthexQueryParam = "experimental_narthex"
+)
+
+// sqlHeader returns the query headers for /v1/sql, which takes query options
+// only as hints. The PromQL API reads experimental_narthex as the native
+// PromQL option, overriding a hint for it; without the same option here,
+// EXPLAIN would plan with the other engine.
+func (g *Greptime) sqlHeader() http.Header {
+	v := g.params.Get(narthexQueryParam)
+	if v == "" {
+		return g.ep.QueryHeader
+	}
+	h := g.ep.QueryHeader.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	var hints []string
+	for _, line := range h.Values(hintsHeader) {
+		for _, kv := range strings.Split(line, ",") {
+			k, _, _ := strings.Cut(kv, "=")
+			if kv = strings.TrimSpace(kv); kv != "" && !strings.EqualFold(strings.TrimSpace(k), nativePromQLHint) {
+				hints = append(hints, kv)
+			}
+		}
+	}
+	h.Set(hintsHeader, strings.Join(append(hints, nativePromQLHint+"="+v), ", "))
+	return h
 }
 
 // explainPlan returns the logical plan text, or the error message.

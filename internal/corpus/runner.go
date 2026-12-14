@@ -150,7 +150,9 @@ func (r *Runner) RunFile(ctx context.Context, name, content string) ([]result.Ca
 			fr.repro = strings.Join(loads, "\n\n")
 		case *evalCmd:
 			if fr.dirty {
-				fr.sync()
+				if err := fr.sync(); err != nil {
+					return nil, fmt.Errorf("%s: %w", name, err)
+				}
 			}
 			fr.eval(c)
 		}
@@ -158,8 +160,10 @@ func (r *Runner) RunFile(ctx context.Context, name, content string) ([]result.Ca
 	return fr.cases, nil
 }
 
-// sync copies the local storage into a fresh database on the target.
-func (fr *fileRun) sync() {
+// sync copies the local storage into a fresh database on the target. A
+// failure to create the database is the harness's, not the target's answer
+// to the data, so it aborts the run instead of failing the evals.
+func (fr *fileRun) sync() error {
 	// Evals only query the newest database. A file can have dozens of loads,
 	// and some targets run processes per database.
 	if !fr.r.KeepData {
@@ -177,7 +181,7 @@ func (fr *fileRun) sync() {
 	series, err := dump(fr.ctx, fr.st)
 	if err != nil {
 		fr.ingest = err
-		return
+		return nil
 	}
 	for _, s := range series {
 		if len(s.Histograms) > 0 {
@@ -185,16 +189,16 @@ func (fr *fileRun) sync() {
 		}
 	}
 	if err := fr.r.Target.CreateDB(fr.ctx, fr.db); err != nil {
-		fr.ingest = fmt.Errorf("create database: %w", err)
-		return
+		return fmt.Errorf("create database: %w", err)
 	}
 	if err := fr.r.Target.Endpoint(fr.db).Write(fr.ctx, series); err != nil {
 		fr.ingest = err
-		return
+		return nil
 	}
 	if err := fr.r.Target.Ready(fr.ctx, fr.db); err != nil {
 		fr.ingest = fmt.Errorf("ready: %w", err)
 	}
+	return nil
 }
 
 // dump reads every series from s.

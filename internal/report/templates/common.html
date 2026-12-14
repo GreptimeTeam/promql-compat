@@ -115,7 +115,7 @@ h2 .from { color: var(--muted); font-weight: 500; }
 .heat th { white-space: normal; vertical-align: bottom; }
 .heat td:first-child code, .nowrap { white-space: nowrap; }
 .heat td[style] { background: color-mix(in srgb, var(--s3) calc(var(--fail) * 0.7), transparent); }
-@media (max-width: 640px) { .bars { grid-template-columns: 72px 1fr; } .bars .t { display: none; } }
+@media (max-width: 640px) { .bars, .bars.matrix { grid-template-columns: 72px 1fr; } .bars .t { display: none; } }
 </style>{{end}}
 {{define "tip"}}<div id="tip" role="status"><b></b><span></span></div>
 <script>

@@ -166,9 +166,9 @@ is only in `REPORT.md`.
 
 - the outcome of each run per suite, and the strict and `__name__`-ignoring rates; a suite a run
   did not run shows as *not run*;
-- the pass rate of each construct per run, counted over the suites every run has, so that every
-  run is measured on the same cases; the HTML page shows the constructs with at least 10 cases in
-  every run and the lowest pass rates first, `MATRIX.md` all of them;
+- the pass rate of each construct per run, counted over the suites every run has, so that runs
+  with the same configuration are measured on the same cases; the HTML page shows the constructs
+  with at least 10 cases in every run and the lowest pass rates first, `MATRIX.md` all of them;
 - the cases that fail in at least two runs and in at least half of the runs that have them in
   scope, which can point at the reference or the harness rather than at the targets;
 - per run, the failure causes and top failure signatures.
