@@ -212,7 +212,7 @@ func (rep *Report) Markdown(lang Lang) string {
 		w("\n")
 		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("Top failure signatures (cause = other)"), t.T("Checks"), t.T("Signature"), t.T("Example"))
 		for _, sg := range signatures(cases, 40) {
-			w("| %d | %s | `%s` @ %s |\n", sg.N, tableCell(sg.Sig), tableCell(truncate(sg.Query, 120)), sg.Time)
+			w("| %d | %s | `%s` @ %s |\n", sg.N, tableCell(oneLine(sg.Sig)), tableCell(oneLine(truncate(sg.Query, 120))), sg.Time)
 		}
 		w("\n")
 
@@ -374,10 +374,10 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "'")), " ")
 }
 
-// tableCell makes s safe in a Markdown table cell: PromQL regex
+// tableCell escapes the pipes in a Markdown table cell: PromQL regex
 // alternations such as "GET|POST" would otherwise split the cell, even inside
-// a code span.
-func tableCell(s string) string { return strings.ReplaceAll(oneLine(s), "|", `\|`) }
+// a code span. s must already be on one line.
+func tableCell(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

@@ -110,14 +110,14 @@ func TestConstructRatesUseCommonCases(t *testing.T) {
 }
 
 // A regex alternation inside a query or signature must not split a Markdown
-// table cell.
+// table cell, and the query must stay in its code span.
 func TestMarkdownTablesKeepTheirColumns(t *testing.T) {
 	expr := `rate(m{method=~"GET|POST"}[1m])`
 	a := &Report{Target: "a", Cases: []result.Case{caseOf("1", expr, result.FailValue)}}
 	b := &Report{Target: "b", Cases: []result.Case{caseOf("1", expr, result.FailValue)}}
 	for name, md := range map[string]string{"REPORT.md": a.Markdown(English), "MATRIX.md": MatrixMarkdown([]*Report{a, b}, English)} {
-		if !strings.Contains(md, `GET\|POST`) {
-			t.Fatalf("%s: query missing from tables", name)
+		if !strings.Contains(md, "`"+`rate(m{method=~"GET\|POST"}[1m])`+"`") {
+			t.Fatalf("%s: query missing from tables or not in a code span", name)
 		}
 		cols := -1
 		for i, line := range strings.Split(md, "\n") {
