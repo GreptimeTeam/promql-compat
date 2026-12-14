@@ -129,62 +129,63 @@ func count(cases []result.Case, pred func(*result.Case) bool) int {
 }
 
 // Markdown renders the full report.
-func (rep *Report) Markdown() string {
+func (rep *Report) Markdown(lang Lang) string {
+	t := tr{lang}
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
-	w("# PromQL compatibility report\n\n")
-	w("- Target: %s\n", rep.Target)
+	w("# %s\n\n", t.T("PromQL compatibility report"))
+	w("- %s%s\n", t.T("Target: "), rep.Target)
 	if rep.Label != "" {
-		w("- Label: %s\n", rep.Label)
+		w("- %s%s\n", t.T("Label: "), rep.Label)
 	}
 	if rep.Version != "" {
-		w("- Build info: `%s`\n", strings.ReplaceAll(rep.Version, "\n", " "))
+		w("- %s`%s`\n", t.T("Build info: "), strings.ReplaceAll(rep.Version, "\n", " "))
 	}
 	cfg := rep.Config
-	w("- Reference: Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded\n", orUnknown(cfg.Reference))
-	w("- Harness revision: %s\n", orUnknown(cfg.Harness))
-	w("- Suites: %s; corpus files: %s; fuzz: %d queries, seed %d\n", strings.Join(cfg.Suites, ","), orAll(cfg.Files), cfg.FuzzCount, cfg.FuzzSeed)
+	w("- %s%s\n", t.T("Reference: "), t.F("Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded", t.orUnknown(cfg.Reference)))
+	w("- %s%s\n", t.T("Harness revision: "), t.orUnknown(cfg.Harness))
+	w("- %s%s\n", t.T("Suites: "), t.F("%s; corpus files: %s; fuzz: %d queries, seed %d", strings.Join(cfg.Suites, ","), t.orAll(cfg.Files), cfg.FuzzCount, cfg.FuzzSeed))
 	if len(cfg.Args) > 0 {
-		w("- Command: `%s`\n", oneLine(strings.Join(cfg.Args, " ")))
+		w("- %s`%s`\n", t.T("Command: "), oneLine(strings.Join(cfg.Args, " ")))
 	}
-	w("- Run: %s, %s\n\n", rep.Started.Format(time.RFC3339), rep.Finished.Sub(rep.Started).Round(time.Second))
+	w("- %s%s, %s\n\n", t.T("Run: "), rep.Started.Format(time.RFC3339), rep.Finished.Sub(rep.Started).Round(time.Second))
 
 	names, m := rep.bySuite()
-	w("## Compatibility rate\n\n")
-	w("A case passes when every query it issues returns the same result as Prometheus. ")
-	w("Cases tagged native_histogram, start_timestamp, experimental, delayed_name_removal or nondeterministic are excluded from the rate and listed separately.\n\n")
-	w("| Suite | Compatibility | Excluded | All cases |\n|---|---|---|---|\n")
+	w("## %s\n\n", t.T("Compatibility rate"))
+	w("%s\n\n", t.T(passRule+" "+exclusionRule))
+	w("| %s | %s | %s | %s |\n|---|---|---|---|\n", t.T("Suite"), t.T("Compatibility"), t.T("Excluded"), t.T("All cases"))
 	for _, n := range names {
 		r := rateOf(m[n])
 		w("| %s | %s | %d | %s |\n", n, r, r.Excluded, rateAll(m[n]))
 	}
 	w("\n")
-	w("### Views\n\n")
-	w("Same cases under narrower criteria, to separate single root causes from the rest. ")
-	w("*Primary query*: only the query as written (corpus also runs `@`-modifier variants and a range-mode self-check). ")
-	w("*Ignore negative timestamps*: checks failing only because the query time is before 1970 count as passed. ")
-	w("*Values only*: checks whose result differs only in `__name__` count as passed.\n\n")
-	w("| Suite | Strict | Primary query | Ignore negative timestamps | Values only | Primary + values only |\n|---|---|---|---|---|---|\n")
+	w("### %s\n\n", t.T("Views"))
+	w("%s\n\n", t.T("Same cases under narrower criteria, to separate single root causes from the rest. "+
+		"*Primary query*: only the query as written (corpus also runs `@`-modifier variants and a range-mode self-check). "+
+		"*Ignore negative timestamps*: checks failing only because the query time is before 1970 count as passed. "+
+		"*Values only*: checks whose result differs only in `__name__` count as passed."))
+	w("| %s | %s | %s | %s | %s | %s |\n|---|---|---|---|---|---|\n",
+		t.T("Suite"), t.T("Strict"), t.T("Primary query"), t.T("Ignore negative timestamps"), t.T("Values only"), t.T("Primary + values only"))
 	for _, n := range names {
 		v := views(m[n])
 		w("| %s | %s | %s | %s | %s | %s |\n", n, v[0], v[1], v[2], v[3], v[4])
 	}
 	w("\n")
-	w("### Evidence of passed cases\n\n")
-	w("Two empty results or two errors agree without exercising the evaluation. ")
-	w("*Data*: at least one query returned a non-empty result. *Empty only*: every passed query returned an empty result or an error on both sides. *Errors only*: every query failed on both sides.\n\n")
-	w("| Suite | Passed (in scope) | Data | Empty only | Errors only |\n|---|---|---|---|---|\n")
+	w("### %s\n\n", t.T("Evidence of passed cases"))
+	w("%s\n\n", t.T("Two empty results or two errors agree without exercising the evaluation. "+
+		"*Data*: at least one query returned a non-empty result. *Empty only*: every passed query returned an empty result or an error on both sides. *Errors only*: every query failed on both sides."))
+	w("| %s | %s | %s | %s | %s |\n|---|---|---|---|---|\n", t.T("Suite"), t.T("Passed (in scope)"), t.T("Data"), t.T("Empty only"), t.T("Errors only"))
 	for _, n := range names {
 		e := evidenceOf(m[n])
 		w("| %s | %d | %d | %d | %d |\n", n, e.Passed, e.Data, e.Empty, e.Errs)
 	}
 	w("\n")
-	coverage(w, names, m)
+	coverage(w, t, names, m)
 
 	for _, n := range names {
 		cases := m[n]
-		w("## Suite `%s`\n\n", n)
-		w("### Outcomes\n\n| Status | In scope | Excluded |\n|---|---|---|\n")
+		w("## %s `%s`\n\n", t.T("Suite"), n)
+		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("Outcomes"), t.T("Status"), t.T("In scope"), t.T("Excluded"))
 		for _, s := range []result.Status{result.Pass, result.PassUnsorted, result.PassErrorMessage, result.FailValue, result.FailNoError, result.FailError, result.FailIngest, result.FailTransport} {
 			in := count(cases, func(c *result.Case) bool { return c.Status == s && !c.Excluded() })
 			ex := count(cases, func(c *result.Case) bool { return c.Status == s && c.Excluded() })
@@ -200,18 +201,18 @@ func (rep *Report) Markdown() string {
 			}
 			return false
 		})
-		w("\nCases with warning/info annotation mismatches (not counted): %d\n\n", ann)
+		w("\n%s\n\n", t.F("Cases with warning/info annotation mismatches (not counted): %d", ann))
 
-		w("### Failure causes (in scope)\n\n")
-		w("A case can fail for several causes. *Sole* counts cases where every failed check has this cause, i.e. the cases fixing this class alone would recover.\n\n")
-		w("| Cause | Cases involved | Sole cause |\n|---|---|---|\n")
+		w("### %s\n\n", t.T("Failure causes (in scope)"))
+		w("%s\n\n", t.T("A case can fail for several causes. *Sole* counts cases where every failed check has this cause, i.e. the cases fixing this class alone would recover."))
+		w("| %s | %s | %s |\n|---|---|---|\n", t.T("Cause"), t.T("Cases involved"), t.T("Sole cause"))
 		for _, cc := range causeCounts(cases) {
 			w("| %s | %d | %d |\n", cc.Cause, cc.Involved, cc.Sole)
 		}
 		w("\n")
-		w("### Top failure signatures (cause = other)\n\n| Checks | Signature | Example |\n|---|---|---|\n")
+		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("Top failure signatures (cause = other)"), t.T("Checks"), t.T("Signature"), t.T("Example"))
 		for _, sg := range signatures(cases, 40) {
-			w("| %d | %s | `%s` @ %s |\n", sg.N, oneLine(sg.Sig), oneLine(truncate(sg.Query, 120)), sg.Time)
+			w("| %d | %s | `%s` @ %s |\n", sg.N, tableCell(oneLine(sg.Sig)), tableCell(oneLine(truncate(sg.Query, 120))), sg.Time)
 		}
 		w("\n")
 
@@ -224,12 +225,12 @@ func (rep *Report) Markdown() string {
 			groups[c.Group] = append(groups[c.Group], c)
 		}
 		sort.Strings(gnames)
-		w("### By group\n\n| Group | Compatibility | Excluded |\n|---|---|---|\n")
+		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("By group"), t.T("Group"), t.T("Compatibility"), t.T("Excluded"))
 		for _, g := range gnames {
 			r := rateOf(groups[g])
 			w("| %s | %s | %d |\n", g, r, r.Excluded)
 		}
-		w("\n### Failures (in scope)\n\n")
+		w("\n### %s\n\n", t.T("Failures (in scope)"))
 		for _, g := range gnames {
 			var fails []result.Case
 			for _, c := range groups[g] {
@@ -244,18 +245,18 @@ func (rep *Report) Markdown() string {
 			for _, c := range fails {
 				w("- `%s` `%s` **%s**\n", c.ID, oneLine(c.Expr), c.Status)
 				if c.Minimized != "" && c.Minimized != c.Expr {
-					w("  - minimized: `%s`\n", oneLine(c.Minimized))
+					w("  - %s: `%s`\n", t.T("minimized"), oneLine(c.Minimized))
 				}
 				for _, ch := range c.Checks {
 					if !ch.Status.Passed() {
-						w("  - %s `%s` at %s: %s\n", ch.Kind, oneLine(ch.Query), ch.Time, oneLine(truncate(ch.Detail, 400)))
+						w("  - %s\n", t.F("%s `%s` at %s: %s", ch.Kind, oneLine(ch.Query), ch.Time, oneLine(truncate(ch.Detail, 400))))
 						break
 					}
 				}
 			}
 			w("\n")
 		}
-		w("### Excluded cases by tag\n\n| Tag | Cases | Of which pass |\n|---|---|---|\n")
+		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("Excluded cases by tag"), t.T("Tag"), t.T("Cases"), t.T("Of which pass"))
 		for _, tc := range tagCounts(cases) {
 			w("| %s | %d | %d |\n", tc.Tag, tc.Cases, tc.Passed)
 		}
@@ -264,16 +265,22 @@ func (rep *Report) Markdown() string {
 	return b.String()
 }
 
-func orUnknown(s string) string {
+// passRule and exclusionRule state what every rate means; each page repeats them.
+const (
+	passRule      = "A case passes when every query it issues returns the same result as Prometheus."
+	exclusionRule = "Cases tagged native_histogram, start_timestamp, experimental, delayed_name_removal or nondeterministic are excluded from the rate and listed separately."
+)
+
+func (t tr) orUnknown(s string) string {
 	if s == "" {
-		return "unknown"
+		return t.T("unknown")
 	}
 	return s
 }
 
-func orAll(s string) string {
+func (t tr) orAll(s string) string {
 	if s == "" {
-		return "all"
+		return t.T("all")
 	}
 	return s
 }
@@ -366,6 +373,11 @@ func evidenceOf(cases []result.Case) evidenceCounts {
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "'")), " ")
 }
+
+// tableCell escapes the pipes in a Markdown table cell: PromQL regex
+// alternations such as "GET|POST" would otherwise split the cell, even inside
+// a code span. s must already be on one line.
+func tableCell(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

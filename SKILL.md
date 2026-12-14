@@ -1,6 +1,6 @@
 ---
 name: promql-compat
-description: Run the PromQL compatibility harness against GreptimeDB or VictoriaMetrics, compare two runs, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
+description: Run the PromQL compatibility harness against GreptimeDB, VictoriaMetrics, Mimir, Thanos, M3 or OpenObserve, compare runs over versions or across targets, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
 ---
 
 # Running promql-compat
@@ -29,8 +29,12 @@ Exactly one target flag is required.
 | GreptimeDB release | `--greptime-version v1.2.1` | all |
 | GreptimeDB local build | `--greptime-bin /path/to/greptime` | all |
 | GreptimeDB already running | `--greptime-url http://127.0.0.1:4000` | all |
-| VictoriaMetrics release | `--vm-version v1.153.0` | `--suites compliance,fuzz` (required) |
+| VictoriaMetrics release | `--vm-version v1.158.0` | `--suites compliance,fuzz` (required) |
 | VictoriaMetrics local binary | `--vm-bin /path/to/victoria-metrics-prod` | `--suites compliance,fuzz` (required) |
+| Mimir release or binary | `--mimir-version mimir-3.2.7`, `--mimir-bin` | all |
+| Thanos release or binary | `--thanos-version v0.42.5`, `--thanos-bin`; `--thanos-engine thanos` for the Thanos engine | all |
+| M3 release or binary | `--m3-version v1.6.0`, `--m3-bin /path/to/m3dbnode`; `--m3-engine m3query` for M3's engine | `--suites compliance,fuzz` (required) |
+| OpenObserve release or binary | `--openobserve-version v1.2.0`, `--openobserve-bin` | `--suites compliance,fuzz` (required) |
 
 - Started targets use ports from `--port` (default 4600; GreptimeDB takes 4 consecutive ports,
   VictoriaMetrics 1). The run aborts if a port is busy; pick another `--port` when running
@@ -40,6 +44,17 @@ Exactly one target flag is required.
 - Fuzz shrinking dominates the run time. `--shrink=false` skips it; it does not change any rate,
   only drops the `minimized` queries.
 - Use `--label <branch or version>` so `-compare` output is readable.
+- GreptimeDB v1.4+ has Narthex storage and a native PromQL engine, both off by default. Measure them
+  with `--greptime-params experimental_narthex=true`, which goes on remote write and query requests.
+  `--greptime-header 'x-greptime-hints: query.experimental_native_promql=true'` enables only the
+  engine, over the default storage. A query the engine does not support fails with
+  `Native PromQL route declined this expression` instead of being planned by the old engine, so
+  those failures count against the rate. `--explain-log` records the plan of every query.
+- M3 uses 9 ports. m3dbnode keeps every block of its namespace open; the harness sizes the
+  namespace to one block and caps open files at 8192. Do not start m3dbnode by hand with a long
+  retention and small blocks: on macOS it exhausted the system file table and panicked the kernel.
+- Thanos uses 6 ports per dataset and starts a process pair per corpus file; with `--parallel 8`
+  give it a port range of about 60 that nothing else uses.
 
 ## Read the result
 
@@ -82,6 +97,21 @@ constructs whose pass rate changed most from the first run to the last. A callou
 with a different configuration. Run every version with the same harness revision and fuzz settings
 before comparing them.
 
+To compare different targets, write a side-by-side report from their runs:
+
+```bash
+./bin/promql-compat -matrix out/matrix out/greptimedb/results.json out/mimir/results.json out/vm/results.json
+```
+
+It writes `MATRIX.md` and `MATRIX.html`: the rates per run and suite, the pass rate per construct
+over the cases every run has in scope, the failures shared across runs, and per run the failure
+causes and top signatures. Runs of the same database count separately among the shared failures;
+check a case that fails on several different databases against the reference before blaming a
+target.
+
+`--lang en,zh` writes every report also in Chinese (`REPORT.zh.md`, `MATRIX.zh.html`, ...); it
+applies to runs, `--rerender`, `-compare-html` and `-matrix`.
+
 ## Investigate a failing query
 
 Take the query and time from the failure in `REPORT.md` (fuzz failures also have a
@@ -90,7 +120,7 @@ Take the query and time from the failure in `REPORT.md` (fuzz failures also have
 ```bash
 # Demo dataset (compliance, fuzz): time is an offset from the dataset start, or from..to/step.
 ./bin/promql-compat --greptime-version v1.2.1 --probe 'rate(demo_cpu_usage_seconds_total[1m])' --probe-time 52m30s
-./bin/promql-compat --vm-version v1.153.0 --probe 'timestamp(demo_num_cpus)' --probe-time 40m..50m/30s
+./bin/promql-compat --vm-version v1.158.0 --probe 'timestamp(demo_num_cpus)' --probe-time 40m..50m/30s
 
 # Corpus failures: put the case's load blocks (the "repro" field in results.json) into a file;
 # times count from 0. Not supported for VictoriaMetrics.

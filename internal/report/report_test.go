@@ -36,7 +36,7 @@ func TestHTMLRendersAndEscapesQueries(t *testing.T) {
 			{Kind: "instant", Query: `label_replace(up, "a", "<script>", "", "")`, Status: result.FailError, Cause: result.CauseOther, Detail: "boom"},
 		}},
 	}}
-	page, err := rep.HTML()
+	page, err := rep.HTML(English)
 	if err != nil {
 		t.Fatal(err)
 	}

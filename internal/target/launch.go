@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -21,23 +22,36 @@ type Process struct {
 	HTTP     string
 	LogPath  string
 	KeepData bool
-	exited   chan error
+	done     chan struct{} // closed when the process has exited
+	waitErr  error         // set before done is closed
+	stopping atomic.Bool
+	crashed  chan error
 }
+
+// Crashed receives the exit status if the process exits other than through
+// Stop, and is closed without a value if Stop ended it.
+func (p *Process) Crashed() <-chan error { return p.crashed }
 
 func addr(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
 
 // LaunchGreptime starts `greptime standalone start` on basePort..basePort+3
 // with a private data home.
-func LaunchGreptime(ctx context.Context, bin string, basePort int, workDir string, keepData bool) (*Process, error) {
+// configFile, when not empty, is passed with -c.
+func LaunchGreptime(ctx context.Context, bin string, basePort int, workDir string, keepData bool, configFile string) (*Process, error) {
 	ports := []int{basePort, basePort + 1, basePort + 2, basePort + 3}
-	return launch(ctx, "greptime", workDir, ports, keepData, func(dataDir string) *exec.Cmd {
-		return exec.Command(bin, "standalone", "start",
+	return launch(ctx, "greptime", workDir, ports, "/health", keepData, func(dataDir string) *exec.Cmd {
+		args := []string{"standalone", "start"}
+		if configFile != "" {
+			args = append(args, "-c", configFile)
+		}
+		args = append(args,
 			"--http-addr", addr(ports[0]),
 			"--grpc-bind-addr", addr(ports[1]),
 			"--mysql-addr", addr(ports[2]),
 			"--postgres-addr", addr(ports[3]),
 			"--data-home", dataDir,
 		)
+		return exec.Command(bin, args...)
 	})
 }
 
@@ -49,16 +63,19 @@ var VMFlags = []string{"-retentionPeriod=100y", "-search.disableCache"}
 // LaunchVM starts a VictoriaMetrics single-node on port with a private
 // storage directory.
 func LaunchVM(ctx context.Context, bin string, port int, workDir string, keepData bool) (*Process, error) {
-	return launch(ctx, "victoriametrics", workDir, []int{port}, keepData, func(dataDir string) *exec.Cmd {
+	return launch(ctx, "victoriametrics", workDir, []int{port}, "/health", keepData, func(dataDir string) *exec.Cmd {
 		args := append([]string{"-storageDataPath", dataDir, "-httpListenAddr", addr(port)}, VMFlags...)
 		return exec.Command(bin, args...)
 	})
 }
 
 // launch starts the command built by cmdFor with a fresh data directory and
-// waits until GET /health on ports[0] succeeds. It refuses to start if any
+// waits until GET health on ports[0] succeeds. It refuses to start if any
 // port is taken, so a query can never reach a server the harness does not own.
-func launch(ctx context.Context, name, workDir string, ports []int, keepData bool, cmdFor func(dataDir string) *exec.Cmd) (*Process, error) {
+func launch(ctx context.Context, name, workDir string, ports []int, health string, keepData bool, cmdFor func(dataDir string) *exec.Cmd) (*Process, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, p := range ports {
 		l, err := net.Listen("tcp", addr(p))
 		if err != nil {
@@ -81,24 +98,36 @@ func launch(ctx context.Context, name, workDir string, ports []int, keepData boo
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	p := &Process{Cmd: cmd, DataDir: dataDir, HTTP: "http://" + addr(ports[0]), LogPath: logPath, KeepData: keepData, exited: exited}
+	p := &Process{Cmd: cmd, DataDir: dataDir, HTTP: "http://" + addr(ports[0]), LogPath: logPath, KeepData: keepData,
+		done: make(chan struct{}), crashed: make(chan error, 1)}
+	go func() {
+		p.waitErr = cmd.Wait()
+		close(p.done)
+		if !p.stopping.Load() {
+			p.crashed <- fmt.Errorf("%s exited (%v); see %s", name, p.waitErr, logPath)
+		}
+		close(p.crashed)
+	}()
 	deadline := time.Now().Add(120 * time.Second)
 	for {
 		select {
-		case err := <-exited:
-			return nil, fmt.Errorf("%s exited during startup (%v); see %s", name, err, logPath)
+		case <-p.done:
+			return nil, fmt.Errorf("%s exited during startup (%v); see %s", name, p.waitErr, logPath)
 		default:
 		}
 		if time.Now().After(deadline) {
 			p.Stop()
 			return nil, fmt.Errorf("%s did not become healthy in 120s; see %s", name, logPath)
 		}
-		if healthy(ctx, p.HTTP) {
+		if healthy(ctx, p.HTTP+health) {
 			break
 		}
-		time.Sleep(300 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			p.Stop()
+			return nil, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 	if err := verifyOwner(ports[0], cmd.Process.Pid); err != nil {
 		p.Stop()
@@ -107,8 +136,8 @@ func launch(ctx context.Context, name, workDir string, ports []int, keepData boo
 	return p, nil
 }
 
-func healthy(ctx context.Context, base string) bool {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
+func healthy(ctx context.Context, url string) bool {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return false
@@ -135,10 +164,11 @@ func verifyOwner(port, pid int) error {
 // Stop terminates the process and, unless KeepData, removes its data
 // directory; the log is kept.
 func (p *Process) Stop() {
+	p.stopping.Store(true)
 	if p.Cmd.Process != nil {
 		_ = syscall.Kill(-p.Cmd.Process.Pid, syscall.SIGTERM)
 		select {
-		case <-p.exited:
+		case <-p.done:
 		case <-time.After(15 * time.Second):
 			_ = syscall.Kill(-p.Cmd.Process.Pid, syscall.SIGKILL)
 		}

@@ -109,7 +109,13 @@ footer p + p { margin-top: 8px; }
 .d1 { fill: var(--s1); } .d2 { fill: var(--s3); }
 .legend i.k1 { background: var(--s1); height: 2px; width: 14px; vertical-align: 3px; } .legend i.k2 { background: var(--s3); height: 2px; width: 14px; vertical-align: 3px; }
 h2 .from { color: var(--muted); font-weight: 500; }
-@media (max-width: 640px) { .bars { grid-template-columns: 72px 1fr; } .bars .t { display: none; } }
+.bars.matrix { grid-template-columns: minmax(120px, 260px) 1fr auto; }
+.bars .t b { color: var(--ink); font-weight: 600; }
+.scroll { overflow-x: auto; }
+.heat th { white-space: normal; vertical-align: bottom; }
+.heat td:first-child code, .nowrap { white-space: nowrap; }
+.heat td[style] { background: color-mix(in srgb, var(--s3) calc(var(--fail) * 0.7), transparent); }
+@media (max-width: 640px) { .bars, .bars.matrix { grid-template-columns: 72px 1fr; } .bars .t { display: none; } }
 </style>{{end}}
 {{define "tip"}}<div id="tip" role="status"><b></b><span></span></div>
 <script>
@@ -133,3 +139,31 @@ h2 .from { color: var(--muted); font-weight: 500; }
   }
 })();
 </script>{{end}}
+{{define "outcome-legend"}}<div class="legend">
+    <span><i class="c1"></i>{{t "Pass"}}</span>
+    <span><i class="c2"></i>{{t "Fail only on <code>__name__</code>"}}</span>
+    <span><i class="c3"></i>{{t "Other failures"}}</span>
+  </div>{{end}}
+{{define "outcome-bar"}}<div class="bar">
+      {{- if .Strict.Passed}}<span class="c1" tabindex="0" style="flex-grow: {{.Strict.Passed}}" data-v="{{tp "%d cases" .Strict.Passed}} · {{printf "%.1f" (pct .Strict.Passed .Strict.Total)}}%" data-k="{{.Name}} · {{t "pass"}}"></span>{{end}}
+      {{- if .NameOnly}}<span class="c2" tabindex="0" style="flex-grow: {{.NameOnly}}" data-v="{{tp "%d cases" .NameOnly}} · {{printf "%.1f" (pct .NameOnly .Strict.Total)}}%" data-k="{{.Name}} · {{t "fail only on __name__"}}"></span>{{end}}
+      {{- if .Other}}<span class="c3" tabindex="0" style="flex-grow: {{.Other}}" data-v="{{tp "%d cases" .Other}} · {{printf "%.1f" (pct .Other .Strict.Total)}}%" data-k="{{.Name}} · {{t "other failures"}}"></span>{{end}}
+    </div>{{end}}
+{{define "causes"}}{{if .}}<table>
+        <tr><th>{{t "Cause"}}</th><th class="num">{{t "Cases involved"}}</th><th class="num">{{t "Sole cause"}}</th></tr>
+        {{- range .}}
+        <tr><td>{{.Cause}}</td><td class="num">{{.Involved}}</td><td class="num">{{.Sole}}</td></tr>
+        {{- end}}
+      </table>{{else}}<p class="empty">{{t "No in-scope failures."}}</p>{{end}}{{end}}
+{{define "signatures"}}<table>
+    <tr><th class="num">{{t "Checks"}}</th><th>{{t "Signature"}}</th><th>{{t "Example"}}</th></tr>
+    {{- range .}}
+    <tr><td class="num">{{.N}}</td><td class="sig">{{.Sig}}</td><td><code>{{.Query}}</code> <span class="dim">@ {{.Time}}</span></td></tr>
+    {{- end}}
+  </table>{{end}}
+{{define "heat"}}<div class="scroll"><table class="heat">
+    <tr><th>{{t "Construct"}}</th>{{range .Runs}}<th class="num">{{.Name}}</th>{{end}}</tr>
+    {{- range .Rows}}
+    <tr><td><code>{{.Name}}</code></td>{{range .Cells}}{{if .Total}}<td class="num" style="--fail: {{printf "%.1f" .FailShare}}%">{{printf "%.0f" (pct .Passed .Total)}}% <span class="dim">{{.Passed}}/{{.Total}}</span></td>{{else}}<td class="num dim">–</td>{{end}}{{end}}</tr>
+    {{- end}}
+  </table></div>{{end}}

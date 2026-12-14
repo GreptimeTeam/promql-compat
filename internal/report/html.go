@@ -1,7 +1,6 @@
 package report
 
 import (
-	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -31,6 +30,17 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return "±0 pp"
 	},
+	"join": strings.Join,
+	"heat": func(rows []matrixConstruct, runs []matrixRun) any {
+		return struct {
+			Rows []matrixConstruct
+			Runs []matrixRun
+		}{rows, runs}
+	},
+	// Bound per language by execute.
+	"t":    func(string) template.HTML { return "" },
+	"tp":   func(string, ...any) string { return "" },
+	"lang": func() string { return "" },
 }).ParseFS(templateFS, "templates/*.html"))
 
 type htmlSuite struct {
@@ -73,16 +83,17 @@ const weakestMinCases = 10
 
 // HTML renders a one-page summary of the run. REPORT.md stays the complete
 // record, including every failure.
-func (rep *Report) HTML() (string, error) {
+func (rep *Report) HTML(lang Lang) (string, error) {
 	names, m := rep.bySuite()
+	t := tr{lang}
 	d := htmlData{
 		Target:    rep.Target,
 		Label:     rep.Label,
 		Build:     buildLine(rep.Version),
-		Reference: orUnknown(rep.Config.Reference),
-		Harness:   shortRevision(rep.Config.Harness),
+		Reference: t.orUnknown(rep.Config.Reference),
+		Harness:   t.orUnknown(shortRevision(rep.Config.Harness)),
 		Suites:    names,
-		Files:     orAll(rep.Config.Files),
+		Files:     t.orAll(rep.Config.Files),
 		FuzzCount: rep.Config.FuzzCount,
 		FuzzSeed:  rep.Config.FuzzSeed,
 		Command:   oneLine(strings.Join(rep.Config.Args, " ")),
@@ -127,11 +138,7 @@ func (rep *Report) HTML() (string, error) {
 	if len(d.Weakest) > 15 {
 		d.Weakest = d.Weakest[:15]
 	}
-	var b bytes.Buffer
-	if err := templates.ExecuteTemplate(&b, "report.html", d); err != nil {
-		return "", err
-	}
-	return b.String(), nil
+	return execute(lang, "report.html", d)
 }
 
 // buildLine shortens GreptimeDB's build-info JSON to "version (commit)";
@@ -155,7 +162,7 @@ func buildLine(version string) string {
 // shortRevision abbreviates a full commit hash, keeping a "+dirty" suffix.
 func shortRevision(rev string) string {
 	if rev == "" {
-		return "unknown"
+		return ""
 	}
 	hash, dirty, _ := strings.Cut(rev, "+")
 	if len(hash) > 7 {

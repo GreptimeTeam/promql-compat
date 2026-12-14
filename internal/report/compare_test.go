@@ -51,7 +51,7 @@ func TestCompareHTMLRendersRunsWithDifferentSuites(t *testing.T) {
 	corpus.Suite = "corpus"
 	older := &Report{Target: "greptimedb", Label: "old", Cases: []result.Case{corpus, caseOf("1", expr, result.Pass)}}
 	newer := &Report{Target: "victoriametrics", Label: "new", Cases: []result.Case{caseOf("1", expr, result.FailValue)}}
-	page, err := CompareHTML([]*Report{older, newer})
+	page, err := CompareHTML([]*Report{older, newer}, English)
 	if err != nil {
 		t.Fatal(err)
 	}
