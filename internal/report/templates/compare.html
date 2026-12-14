@@ -14,7 +14,7 @@
   <table>
     <tr><th>{{t "Run"}}</th><th>{{t "Target"}}</th><th>{{t "Build"}}</th><th>{{t "Harness"}}</th><th>{{t "Started"}}</th></tr>
     {{- range .Runs}}
-    <tr><td>{{.Name}}</td><td>{{.Target}}</td><td>{{.Build}}</td><td>{{.Harness}}</td><td class="dim">{{.Started}}</td></tr>
+    <tr><td>{{.Name}}</td><td>{{.Target}}</td><td>{{.Build}}</td><td>{{or .Harness (t "unknown")}}</td><td class="dim">{{.Started}}</td></tr>
     {{- end}}
   </table>
   {{- range .Pairs}}{{if .ConfigDiff}}

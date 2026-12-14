@@ -38,7 +38,7 @@ type matrixSuite struct {
 
 type matrixConstruct struct {
 	Name  string
-	Cells []coverageCell // per run, over the suites every run has
+	Cells []coverageCell // per run, over the cases every run has in scope
 	min   float64
 }
 
@@ -63,6 +63,7 @@ type matrixData struct {
 	Runs         []matrixRun
 	Suites       []matrixSuite
 	CommonSuites []string
+	CommonCases  int               // cases every run has in scope in CommonSuites
 	Constructs   []matrixConstruct // lowest pass rates, at most matrixConstructLimit
 	AllCons      []matrixConstruct
 	Shared       []matrixShared
@@ -128,7 +129,9 @@ func matrixOf(reps []*Report) matrixData {
 			d.CommonSuites = append(d.CommonSuites, s)
 		}
 	}
-	d.AllCons, d.Constructs = matrixConstructs(byRun, d.CommonSuites)
+	common, n := commonCases(byRun, d.CommonSuites)
+	d.CommonCases = n
+	d.AllCons, d.Constructs = matrixConstructs(common, d.CommonSuites)
 
 	d.Shared, d.SharedTotal = sharedFailures(reps, names)
 
@@ -146,10 +149,48 @@ func matrixOf(reps []*Report) matrixData {
 	return d
 }
 
-// matrixConstructs sums each construct over the suites every run has, so
-// runs with the same configuration are measured on the same cases. all has
-// every construct some run uses; lowest has those with enough cases in every
-// run and a failure in some, lowest minimum pass rate first.
+// commonCases keeps, per run, the cases of suites that every run has in
+// scope, matched by suite, ID and expression, and returns their number. Fuzz
+// seeds, corpus file filters and nondeterministic exclusions can differ
+// between runs; without this a construct's rates would cover different
+// queries.
+func commonCases(byRun []map[string][]result.Case, suites []string) ([]map[string][]result.Case, int) {
+	type key struct{ suite, id, expr string }
+	runs := map[key]int{}
+	for _, m := range byRun {
+		seen := map[key]bool{}
+		for _, s := range suites {
+			for _, c := range m[s] {
+				if k := (key{c.Suite, c.ID, c.Expr}); !c.Excluded() && !seen[k] {
+					seen[k] = true
+					runs[k]++
+				}
+			}
+		}
+	}
+	n := 0
+	for _, r := range runs {
+		if r == len(byRun) {
+			n++
+		}
+	}
+	out := make([]map[string][]result.Case, len(byRun))
+	for i, m := range byRun {
+		out[i] = map[string][]result.Case{}
+		for _, s := range suites {
+			for _, c := range m[s] {
+				if !c.Excluded() && runs[key{c.Suite, c.ID, c.Expr}] == len(byRun) {
+					out[i][s] = append(out[i][s], c)
+				}
+			}
+		}
+	}
+	return out, n
+}
+
+// matrixConstructs sums each construct over the common cases. all has every
+// construct some run uses; lowest has those with enough cases in every run
+// and a failure in some, lowest minimum pass rate first.
 func matrixConstructs(byRun []map[string][]result.Case, common []string) (all, lowest []matrixConstruct) {
 	if len(common) == 0 {
 		return nil, nil
@@ -203,8 +244,7 @@ func matrixConstructs(byRun []map[string][]result.Case, common []string) (all, l
 
 // sharedFailures lists the cases, matched by suite, ID and expression, that
 // fail in at least two runs and in at least half of the runs that have them
-// in scope. A case failing on most targets can point at the reference or the
-// harness rather than at the targets.
+// in scope.
 func sharedFailures(reps []*Report, names []string) ([]matrixShared, int) {
 	type key struct{ suite, id, expr string }
 	type entry struct {
@@ -267,14 +307,19 @@ func MatrixMarkdown(reps []*Report, lang Lang) string {
 	d := matrixOf(reps)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
-	row := func(cells ...string) { w("| %s |\n", strings.Join(cells, " | ")) }
+	row := func(cells ...string) {
+		for i, c := range cells {
+			cells[i] = tableCell(c)
+		}
+		w("| %s |\n", strings.Join(cells, " | "))
+	}
 	sep := func(n int) { w("|%s\n", strings.Repeat("---|", n)) }
 
 	w("# %s\n\n", t.T("PromQL compatibility matrix"))
 	row(t.T("Run"), t.T("Target"), t.T("Build"), t.T("Harness"), t.T("Started"), t.T("Command"))
 	sep(6)
 	for _, r := range d.Runs {
-		row(r.Name, r.Target, r.Build, r.Harness, r.Started, "`"+r.Command+"`")
+		row(r.Name, r.Target, r.Build, t.orUnknown(r.Harness), r.Started, "`"+r.Command+"`")
 	}
 	w("\n")
 	for _, r := range d.Runs {
@@ -314,7 +359,7 @@ func MatrixMarkdown(reps []*Report, lang Lang) string {
 	if len(d.CommonSuites) == 0 {
 		w("%s\n\n", t.T("The runs have no suite in common."))
 	} else {
-		w("%s\n\n", t.F("In-scope cases using each function, aggregation or operator, as *passed/total*, over the suites every run has: %s.", strings.Join(d.CommonSuites, ", ")))
+		w("%s\n\n", t.F("Cases using each function, aggregation or operator, as *passed/total*, over the %[1]d cases every run has in scope in %[2]s.", d.CommonCases, strings.Join(d.CommonSuites, ", ")))
 		row(append([]string{t.T("Construct")}, runNames(d.Runs)...)...)
 		sep(len(d.Runs) + 1)
 		for _, c := range d.AllCons {
@@ -331,7 +376,7 @@ func MatrixMarkdown(reps []*Report, lang Lang) string {
 		w("\n")
 	}
 
-	w("## %s\n\n%s\n\n", t.T("Cases failing on most targets"), t.T(sharedRule))
+	w("## %s\n\n%s\n\n", t.T("Failures shared across runs"), t.T(sharedRule))
 	if len(d.Shared) == 0 {
 		w("%s\n\n", t.T("None."))
 	} else {
@@ -374,7 +419,7 @@ func MatrixMarkdown(reps []*Report, lang Lang) string {
 	return b.String()
 }
 
-const sharedRule = "Cases, matched by suite, ID and expression, that fail in at least two runs and in at least half of the runs that have them in scope. A case that fails on most targets can point at the reference or the harness rather than at the targets."
+const sharedRule = "Cases, matched by suite, ID and expression, that fail in at least two runs and in at least half of the runs that have them in scope. Runs of the same database count separately."
 
 func suiteNames(ss []matrixSuite) []string {
 	out := make([]string, len(ss))

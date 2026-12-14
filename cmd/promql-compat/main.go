@@ -487,7 +487,7 @@ func configureGreptime(g *target.Greptime, header, params, explainLog string) (f
 		}
 		// EXPLAIN passes experimental_narthex in x-greptime-hints, which makes
 		// the server ignore x-greptime-hint-* headers.
-		if v.Has("experimental_narthex") && strings.HasPrefix(strings.ToLower(name), "x-greptime-hint-") {
+		if explainLog != "" && v.Has("experimental_narthex") && strings.HasPrefix(strings.ToLower(name), "x-greptime-hint-") {
 			return nil, fmt.Errorf("--greptime-header %s: use x-greptime-hints with experimental_narthex", name)
 		}
 		g.SetParams(v)

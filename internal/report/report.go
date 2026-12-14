@@ -142,9 +142,9 @@ func (rep *Report) Markdown(lang Lang) string {
 		w("- %s`%s`\n", t.T("Build info: "), strings.ReplaceAll(rep.Version, "\n", " "))
 	}
 	cfg := rep.Config
-	w("- %s%s\n", t.T("Reference: "), t.F("Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded", orUnknown(cfg.Reference)))
-	w("- %s%s\n", t.T("Harness revision: "), orUnknown(cfg.Harness))
-	w("- %s%s\n", t.T("Suites: "), t.F("%s; corpus files: %s; fuzz: %d queries, seed %d", strings.Join(cfg.Suites, ","), orAll(cfg.Files), cfg.FuzzCount, cfg.FuzzSeed))
+	w("- %s%s\n", t.T("Reference: "), t.F("Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded", t.orUnknown(cfg.Reference)))
+	w("- %s%s\n", t.T("Harness revision: "), t.orUnknown(cfg.Harness))
+	w("- %s%s\n", t.T("Suites: "), t.F("%s; corpus files: %s; fuzz: %d queries, seed %d", strings.Join(cfg.Suites, ","), t.orAll(cfg.Files), cfg.FuzzCount, cfg.FuzzSeed))
 	if len(cfg.Args) > 0 {
 		w("- %s`%s`\n", t.T("Command: "), oneLine(strings.Join(cfg.Args, " ")))
 	}
@@ -212,7 +212,7 @@ func (rep *Report) Markdown(lang Lang) string {
 		w("\n")
 		w("### %s\n\n| %s | %s | %s |\n|---|---|---|\n", t.T("Top failure signatures (cause = other)"), t.T("Checks"), t.T("Signature"), t.T("Example"))
 		for _, sg := range signatures(cases, 40) {
-			w("| %d | %s | `%s` @ %s |\n", sg.N, oneLine(sg.Sig), oneLine(truncate(sg.Query, 120)), sg.Time)
+			w("| %d | %s | `%s` @ %s |\n", sg.N, tableCell(sg.Sig), tableCell(truncate(sg.Query, 120)), sg.Time)
 		}
 		w("\n")
 
@@ -271,16 +271,16 @@ const (
 	exclusionRule = "Cases tagged native_histogram, start_timestamp, experimental, delayed_name_removal or nondeterministic are excluded from the rate and listed separately."
 )
 
-func orUnknown(s string) string {
+func (t tr) orUnknown(s string) string {
 	if s == "" {
-		return "unknown"
+		return t.T("unknown")
 	}
 	return s
 }
 
-func orAll(s string) string {
+func (t tr) orAll(s string) string {
 	if s == "" {
-		return "all"
+		return t.T("all")
 	}
 	return s
 }
@@ -373,6 +373,11 @@ func evidenceOf(cases []result.Case) evidenceCounts {
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "'")), " ")
 }
+
+// tableCell makes s safe in a Markdown table cell: PromQL regex
+// alternations such as "GET|POST" would otherwise split the cell, even inside
+// a code span.
+func tableCell(s string) string { return strings.ReplaceAll(oneLine(s), "|", `\|`) }
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

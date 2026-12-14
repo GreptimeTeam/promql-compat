@@ -100,8 +100,10 @@ To compare different targets, write a side-by-side report from their runs:
 ```
 
 It writes `MATRIX.md` and `MATRIX.html`: the rates per run and suite, the pass rate per construct
-over the suites every run has, the cases failing on most targets (check those against the
-reference before blaming a target), and per run the failure causes and top signatures.
+over the cases every run has in scope, the failures shared across runs, and per run the failure
+causes and top signatures. Runs of the same database count separately among the shared failures;
+check a case that fails on several different databases against the reference before blaming a
+target.
 
 `--lang en,zh` writes every report also in Chinese (`REPORT.zh.md`, `MATRIX.zh.html`, ...); it
 applies to runs, `--rerender`, `-compare-html` and `-matrix`.

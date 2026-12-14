@@ -8,10 +8,8 @@ import (
 	"github.com/GreptimeTeam/promql-compat/internal/result"
 )
 
-// A case failing on most targets is reported as a likely reference or
-// harness problem, so the threshold decides what readers stop blaming the
-// targets for: two failures at least, and at least half of the runs that
-// have the case in scope.
+// The threshold for a shared failure: two failures at least, and at least
+// half of the runs that have the case in scope.
 func TestSharedFailures(t *testing.T) {
 	run := func(cases ...result.Case) *Report { return &Report{Cases: cases} }
 	reps := []*Report{
@@ -83,6 +81,56 @@ func TestChineseCatalogIsComplete(t *testing.T) {
 	for _, p := range pages {
 		if strings.Contains(p, "<script>\"") {
 			t.Fatal("query text is not escaped")
+		}
+	}
+}
+
+// Construct rates compare runs; a case only some runs have in scope (another
+// fuzz seed, a nondeterministic exclusion) must not count for any run.
+func TestConstructRatesUseCommonCases(t *testing.T) {
+	a := &Report{Cases: []result.Case{
+		caseOf("1", "rate(a[1m])", result.FailValue),
+		caseOf("2", "rate(b[1m])", result.Pass),
+		caseOf("3", "rate(c[1m])", result.Pass),
+	}}
+	b := &Report{Cases: []result.Case{
+		caseOf("1", "rate(a[1m])", result.Pass),
+		caseOf("3", "rate(c[1m])", result.FailValue, result.TagNondeterministic),
+		caseOf("4", "rate(d[1m])", result.FailValue),
+	}}
+	d := matrixOf([]*Report{a, b})
+	if d.CommonCases != 1 || len(d.AllCons) == 0 {
+		t.Fatalf("common cases %d, constructs %+v; want 1 case", d.CommonCases, d.AllCons)
+	}
+	for _, c := range d.AllCons {
+		if c.Cells[0].Total != 1 || c.Cells[1].Total != 1 {
+			t.Fatalf("%s: %+v, want one case per run", c.Name, c.Cells)
+		}
+	}
+}
+
+// A regex alternation inside a query or signature must not split a Markdown
+// table cell.
+func TestMarkdownTablesKeepTheirColumns(t *testing.T) {
+	expr := `rate(m{method=~"GET|POST"}[1m])`
+	a := &Report{Target: "a", Cases: []result.Case{caseOf("1", expr, result.FailValue)}}
+	b := &Report{Target: "b", Cases: []result.Case{caseOf("1", expr, result.FailValue)}}
+	for name, md := range map[string]string{"REPORT.md": a.Markdown(English), "MATRIX.md": MatrixMarkdown([]*Report{a, b}, English)} {
+		if !strings.Contains(md, `GET\|POST`) {
+			t.Fatalf("%s: query missing from tables", name)
+		}
+		cols := -1
+		for i, line := range strings.Split(md, "\n") {
+			if !strings.HasPrefix(line, "|") {
+				cols = -1
+				continue
+			}
+			n := strings.Count(line, "|") - strings.Count(line, `\|`)
+			if cols < 0 {
+				cols = n
+			} else if n != cols {
+				t.Fatalf("%s line %d has %d separators, header has %d: %s", name, i+1, n, cols, line)
+			}
 		}
 	}
 }

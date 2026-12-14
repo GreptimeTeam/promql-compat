@@ -14,7 +14,7 @@
   <table>
     <tr><th>{{t "Run"}}</th><th>{{t "Target"}}</th><th>{{t "Build"}}</th><th>{{t "Harness"}}</th><th>{{t "Started"}}</th></tr>
     {{- range .Runs}}
-    <tr><td>{{.Name}}</td><td>{{.Target}}</td><td class="sig">{{.Build}}</td><td>{{.Harness}}</td><td class="dim nowrap">{{.Started}}</td></tr>
+    <tr><td>{{.Name}}</td><td>{{.Target}}</td><td class="sig">{{.Build}}</td><td>{{or .Harness (t "unknown")}}</td><td class="dim nowrap">{{.Started}}</td></tr>
     {{- end}}
   </table>
   {{- $first := (index .Runs 0).Name}}
@@ -58,7 +58,7 @@
 <section class="card">
   <h2>{{t "Lowest pass rates by construct"}}</h2>
   {{- if .CommonSuites}}
-  <p class="caption">{{tp "Functions, aggregations and operators with at least 10 in-scope cases in every run and a failure in some, over the suites every run has: %s. Lowest pass rate in any run first." (join .CommonSuites ", ")}}</p>
+  <p class="caption">{{tp "Functions, aggregations and operators with at least 10 cases in every run and a failure in some, over the %[1]d cases every run has in scope in %[2]s. Lowest pass rate in any run first." .CommonCases (join .CommonSuites ", ")}}</p>
   {{- if .Constructs}}
   {{template "heat" (heat .Constructs .Runs)}}
   {{- else}}
@@ -74,8 +74,8 @@
 </section>
 
 <section class="card">
-  <h2>{{t "Cases failing on most targets"}}</h2>
-  <p class="caption">{{t "Cases, matched by suite, ID and expression, that fail in at least two runs and in at least half of the runs that have them in scope. A case that fails on most targets can point at the reference or the harness rather than at the targets."}}{{if gt .SharedTotal (len .Shared)}} {{tp "The first %d of %d such cases." (len .Shared) .SharedTotal}}{{end}}</p>
+  <h2>{{t "Failures shared across runs"}}</h2>
+  <p class="caption">{{t "Cases, matched by suite, ID and expression, that fail in at least two runs and in at least half of the runs that have them in scope. Runs of the same database count separately."}}{{if gt .SharedTotal (len .Shared)}} {{tp "The first %d of %d such cases." (len .Shared) .SharedTotal}}{{end}}</p>
   {{- if .Shared}}
   <table>
     <tr><th>{{t "Suite"}}</th><th>{{t "Query"}}</th><th>{{t "Failing in"}}</th></tr>
