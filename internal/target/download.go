@@ -62,6 +62,14 @@ var releases = map[string]release{
 		},
 		raw: true,
 	},
+	"m3": {
+		dir: github("m3db/m3"),
+		files: func(goos, goarch, tag string) (string, string, string) {
+			v := strings.TrimPrefix(tag, "v")
+			name := fmt.Sprintf("m3_%s_%s_%s", v, goos, goarch)
+			return name + ".tar.gz", "m3_" + v + "_checksums.txt", name + "/m3dbnode"
+		},
+	},
 	"openobserve": {
 		dir: func(tag string) string { return fmt.Sprintf("%s/releases/openobserve/%s/", openobserveBase, tag) },
 		files: func(goos, goarch, tag string) (string, string, string) {

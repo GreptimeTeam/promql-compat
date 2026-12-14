@@ -4,14 +4,15 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/GreptimeTeam/promql-compat)](go.mod)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Measures PromQL compatibility of GreptimeDB, VictoriaMetrics, Grafana Mimir, Thanos and OpenObserve
+Measures PromQL compatibility of GreptimeDB, VictoriaMetrics, Grafana Mimir, Thanos, M3 and OpenObserve
 against the Prometheus 3.15.0
 engine (Go module `github.com/prometheus/prometheus` v0.315.0, embedded) and writes a report with
 compatibility rates. Each run measures one target.
 
 Data reaches both sides through Prometheus remote write. Targets are queried through their
 Prometheus HTTP API (GreptimeDB: `/v1/prometheus/api/v1`, VictoriaMetrics and Thanos: `/api/v1`,
-Mimir: `/prometheus/api/v1`, OpenObserve: `/api/<org>/prometheus/api/v1`); the
+Mimir: `/prometheus/api/v1`, M3: `/prometheus/api/v1` or `/m3query/api/v1`, OpenObserve:
+`/api/<org>/prometheus/api/v1`); the
 reference is an in-process server built from the Prometheus remote write receiver, TSDB, PromQL
 engine and API JSON codec, exposing the same API. The same HTTP client is used for all of them.
 
@@ -66,6 +67,11 @@ go build -o bin/promql-compat ./cmd/promql-compat
 ./bin/promql-compat --thanos-version v0.42.5
 ./bin/promql-compat --thanos-version v0.42.5 --thanos-engine thanos
 
+# M3: m3dbnode with embedded etcd and coordinator on ports 4600-4608. The corpus suite is not
+# supported. --m3-engine m3query selects M3's own PromQL engine.
+./bin/promql-compat --m3-version v1.6.0 --suites compliance,fuzz
+./bin/promql-compat --m3-version v1.6.0 --m3-engine m3query --suites compliance,fuzz
+
 # OpenObserve single node on ports 4600-4601. The corpus suite is not supported.
 ./bin/promql-compat --openobserve-version v1.2.0 --suites compliance,fuzz
 
@@ -93,10 +99,12 @@ the query engine, keep their defaults. The report header lists them.
 |---|---|---|
 | Mimir | One tenant per dataset (`X-Scope-OrgID`) | `-ingester.out-of-order-time-window=87600h` (series are written one after another; the default rejects samples 1h older than the newest one), ingestion rate limit 1e9 with burst 1e9, `-querier.query-ingesters-within=0` (the default 13h excludes both datasets) |
 | Thanos | A receive and a query process per dataset | receive: `--tsdb.out-of-order.time-window=87600h`, `--tsdb.retention=0d` (retention deletes tenants older than 15 days by wall clock); query: `--query.replica-label` for `tenant_id` and `receive_replica`, `--no-query.partial-response`, `--endpoint.info-timeout=500ms` |
+| M3 | One instance per run, single namespace and shard | Namespace with one block of the dataset's age plus 8 days as block size and retention, and buffer past one day shorter, so the dataset is written as warm writes (cold writes lose samples on reads until a restart); `ulimit -n 8192` (m3dbnode keeps every block of the retention period open, and on macOS exhausting the system file table panics the kernel) |
 | OpenObserve | One organization per dataset, basic auth | `ZO_MAX_FILE_RETENTION_TIME`, `ZO_FILE_PUSH_INTERVAL` and `ZO_MEM_PERSIST_INTERVAL` at 1 (PromQL reads older samples only from storage files), `ZO_RESULT_CACHE_ENABLED=false`, `ZO_FORMAT_STREAM_NAME_TO_LOWERCASE=false` |
 
 After loading a dataset the harness waits until Thanos query routes to the receive store for the
-written time range, and until OpenObserve returns every written series.
+written time range, until M3's index holds every written series, and until OpenObserve returns
+every written series.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -105,13 +113,14 @@ written time range, and until OpenObserve returns every written series.
 | `--fuzz-count`, `--fuzz-seed` | `2000`, `1` | Fuzz size and seed; the same seed and harness revision yield the same query sequence |
 | `--shrink` | `true` | Fuzz: shrink failing queries (slow; does not affect rates) |
 | `--parallel` | `8` | Concurrent cases (corpus: concurrent files) |
-| `--port` | `4600` | First port of a started target: GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, Thanos 6 per dataset; the run aborts if any is busy |
+| `--port` | `4600` | First port of a started target: GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, M3 9, Thanos 6 per dataset; the run aborts if any is busy |
 | `--keep-data` | `false` | Keep the created databases and the data directory of a started target |
 | `--greptime-params` | | GreptimeDB: URL query parameters (`k=v&k2=v2`) added to every remote write and query request |
 | `--greptime-header` | | GreptimeDB: `Name: value` header added to every query request; remote write requests are not affected |
 | `--greptime-config` | | GreptimeDB: config file passed with `-c` to a started instance (`--greptime-version`, `--greptime-bin`) |
 | `--explain-log` | | GreptimeDB: also run `TQL EXPLAIN` for every query on the same time grid and with the same headers, and write one JSON line per query to this file; if the plan fails with the headers, the plan without them is recorded too |
 | `--thanos-engine` | `prometheus` | Thanos: PromQL engine, `prometheus` or `thanos` |
+| `--m3-engine` | `prometheus` | M3: PromQL engine, `prometheus` (the engine M3 vendors, Prometheus of November 2021) or `m3query` |
 | `--lang` | `en` | Report languages, comma-separated: `en`, `zh`. Applies to run reports, `--rerender`, `-compare-html` and `-matrix`. Files in Chinese get `.zh` before the extension |
 
 Other modes:
@@ -189,6 +198,8 @@ only one run or in scope in only one; those cases are not compared.
 - VictoriaMetrics rejects samples before 1970-01-02, and the corpus loads its data from the epoch,
   so the `corpus` suite and `--probe-data` are not supported for it. Its HTTP API has no dataset
   isolation; each run starts a private instance.
+- M3 keeps samples back to the demo dataset's start only (see the table above), so the `corpus`
+  suite and `--probe-data` are not supported for it. An instance holds one dataset.
 - OpenObserve reads remote write timestamps before 1971 as seconds, and query times with a
   fraction or at 0 differently, so the `corpus` suite and `--probe-data` are not supported for it.
   It stores no NaN samples and stores ±Inf as ±MaxFloat64; these differences count as failures.

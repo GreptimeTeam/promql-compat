@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/GreptimeTeam/promql-compat/internal/corpus"
+	"github.com/GreptimeTeam/promql-compat/internal/datagen"
 	"github.com/GreptimeTeam/promql-compat/internal/par"
 	"github.com/GreptimeTeam/promql-compat/internal/promref"
 	"github.com/GreptimeTeam/promql-compat/internal/report"
@@ -39,10 +40,13 @@ func main() {
 		thanosBin   = flag.String("thanos-bin", "", "start this Thanos binary as the target (receive + query per dataset)")
 		thanosVer   = flag.String("thanos-version", "", "download this Thanos release (e.g. v0.42.5) and start it as the target")
 		thanosEng   = flag.String("thanos-engine", "prometheus", "Thanos: PromQL engine, prometheus or thanos (without fallback)")
+		m3Bin       = flag.String("m3-bin", "", "start this m3dbnode binary as the target (single node with embedded coordinator, private data dir)")
+		m3Ver       = flag.String("m3-version", "", "download this M3 release (e.g. v1.6.0) and start it as the target")
+		m3Eng       = flag.String("m3-engine", "prometheus", "M3: PromQL engine, prometheus or m3query")
 		o2Bin       = flag.String("openobserve-bin", "", "start this OpenObserve binary as the target (private data dir)")
 		o2Ver       = flag.String("openobserve-version", "", "download this OpenObserve release (e.g. v1.2.0) and start it as the target")
 		control     = flag.Bool("control", false, "run against the in-process Prometheus (harness self-check)")
-		port        = flag.Int("port", 4600, "first port of a started target (GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, Thanos 6 per dataset)")
+		port        = flag.Int("port", 4600, "first port of a started target (GreptimeDB uses 4 consecutive ports, Mimir and OpenObserve 2, VictoriaMetrics 1, M3 9, Thanos 6 per dataset)")
 		suites      = flag.String("suites", "corpus,compliance,fuzz", "comma-separated suites to run")
 		filter      = flag.String("files", "", "corpus: only files whose name contains this substring")
 		outDir      = flag.String("out", "", "output directory (default out/<timestamp>)")
@@ -133,14 +137,14 @@ func main() {
 
 	sources := 0
 	for _, set := range []bool{*control, *greptimeBin != "", *greptimeVer != "", *greptimeURL != "", *vmBin != "", *vmVer != "",
-		*mimirBin != "", *mimirVer != "", *thanosBin != "", *thanosVer != "", *o2Bin != "", *o2Ver != ""} {
+		*mimirBin != "", *mimirVer != "", *thanosBin != "", *thanosVer != "", *m3Bin != "", *m3Ver != "", *o2Bin != "", *o2Ver != ""} {
 		if set {
 			sources++
 		}
 	}
 	if sources != 1 {
 		log.Fatal("exactly one of --control, --greptime-bin, --greptime-version, --greptime-url, --vm-bin, --vm-version, " +
-			"--mimir-bin, --mimir-version, --thanos-bin, --thanos-version, --openobserve-bin, --openobserve-version is required")
+			"--mimir-bin, --mimir-version, --thanos-bin, --thanos-version, --m3-bin, --m3-version, --openobserve-bin, --openobserve-version is required")
 	}
 	if *greptimeBin == "" && *greptimeVer == "" && *greptimeURL == "" &&
 		(*gtConfig != "" || *gtHeader != "" || *gtParams != "" || *explainLog != "") {
@@ -157,6 +161,9 @@ func main() {
 	if *vmBin != "" || *vmVer != "" {
 		// The corpus loads its data from the epoch.
 		noCorpus("VictoriaMetrics accepts samples from 1970-01-02 only")
+	}
+	if *m3Bin != "" || *m3Ver != "" {
+		noCorpus("M3 is sized for the demo dataset: its namespace keeps samples back to the dataset start only")
 	}
 	if *o2Bin != "" || *o2Ver != "" {
 		noCorpus("OpenObserve reads remote write timestamps before 1971 as seconds and evaluates queries at time 0 at the current time")
@@ -181,6 +188,9 @@ func main() {
 	}
 	if *thanosVer != "" {
 		*thanosBin = fetch("thanos", *thanosVer)
+	}
+	if *m3Ver != "" {
+		*m3Bin = fetch("m3", *m3Ver)
 	}
 	if *o2Ver != "" {
 		*o2Bin = fetch("openobserve", *o2Ver)
@@ -279,6 +289,28 @@ func main() {
 		version = fmt.Sprintf("%s engine=%s receive: %s query: %s", v, *thanosEng,
 			strings.Join(target.ThanosReceiveFlags, " "),
 			strings.Join(append(append([]string{}, target.ThanosQueryFlags...), target.ThanosEngineFlags[*thanosEng]...), " "))
+	case *m3Bin != "":
+		v, err := target.M3Version(*m3Bin)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, ok := target.M3Engines[*m3Eng]; !ok {
+			log.Fatalf("unknown --m3-engine %q", *m3Eng)
+		}
+		work, _ := filepath.Abs(*outDir)
+		proc, err := target.LaunchM3(ctx, *m3Bin, *port, work, *keepData, datagen.DemoStart)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer proc.Stop()
+		started(proc)
+		m, err := target.NewM3(proc.HTTP, *m3Eng)
+		if err != nil {
+			fatal(err)
+		}
+		tgt = m
+		block, bufferPast := target.M3Blocks(datagen.DemoStart)
+		version = fmt.Sprintf("%s engine=%s namespace: block=retention=%s bufferPast=%s", v, *m3Eng, block, bufferPast)
 	case *o2Bin != "":
 		v, err := target.OpenObserveVersion(*o2Bin)
 		if err != nil {

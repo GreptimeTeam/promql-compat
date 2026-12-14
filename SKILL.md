@@ -1,6 +1,6 @@
 ---
 name: promql-compat
-description: Run the PromQL compatibility harness against GreptimeDB, VictoriaMetrics, Mimir, Thanos or OpenObserve, compare runs over versions or across targets, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
+description: Run the PromQL compatibility harness against GreptimeDB, VictoriaMetrics, Mimir, Thanos, M3 or OpenObserve, compare runs over versions or across targets, and investigate a failing query. Use when asked to measure PromQL compatibility, check a GreptimeDB branch or release for PromQL regressions, compare compatibility reports, or reproduce a PromQL difference against Prometheus.
 ---
 
 # Running promql-compat
@@ -33,6 +33,7 @@ Exactly one target flag is required.
 | VictoriaMetrics local binary | `--vm-bin /path/to/victoria-metrics-prod` | `--suites compliance,fuzz` (required) |
 | Mimir release or binary | `--mimir-version mimir-3.2.7`, `--mimir-bin` | all |
 | Thanos release or binary | `--thanos-version v0.42.5`, `--thanos-bin`; `--thanos-engine thanos` for the Thanos engine | all |
+| M3 release or binary | `--m3-version v1.6.0`, `--m3-bin /path/to/m3dbnode`; `--m3-engine m3query` for M3's engine | `--suites compliance,fuzz` (required) |
 | OpenObserve release or binary | `--openobserve-version v1.2.0`, `--openobserve-bin` | `--suites compliance,fuzz` (required) |
 
 - Started targets use ports from `--port` (default 4600; GreptimeDB takes 4 consecutive ports,
@@ -49,6 +50,9 @@ Exactly one target flag is required.
   engine, over the default storage. A query the engine does not support fails with
   `Native PromQL route declined this expression` instead of being planned by the old engine, so
   those failures count against the rate. `--explain-log` records the plan of every query.
+- M3 uses 9 ports. m3dbnode keeps every block of its namespace open; the harness sizes the
+  namespace to one block and caps open files at 8192. Do not start m3dbnode by hand with a long
+  retention and small blocks: on macOS it exhausted the system file table and panicked the kernel.
 - Thanos uses 6 ports per dataset and starts a process pair per corpus file; with `--parallel 8`
   give it a port range of about 60 that nothing else uses.
 
