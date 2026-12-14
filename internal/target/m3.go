@@ -86,9 +86,10 @@ type m3ConfigData struct {
 func (d m3ConfigData) Port(i int) int { return d.ports[i] }
 
 // Path returns a directory under Dir as a quoted YAML string: a plain
-// scalar would end at " #".
+// scalar would end at " #". M3 expands ${VAR} after parsing YAML, so "$"
+// is escaped as "$$".
 func (d m3ConfigData) Path(sub string) (string, error) {
-	b, err := json.Marshal(filepath.Join(d.Dir, sub))
+	b, err := json.Marshal(strings.ReplaceAll(filepath.Join(d.Dir, sub), "$", "$$"))
 	return string(b), err
 }
 
