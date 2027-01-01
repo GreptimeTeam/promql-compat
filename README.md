@@ -34,7 +34,7 @@ upstream (`internal/corpus/promqltest.go`).
 Cases are excluded from the rate when they need native histograms, start timestamps,
 experimental PromQL features, or delayed `__name__` removal. `compliance` and `fuzz` cases are also
 excluded when two reference instances disagree. The second instance gets the same series written in
-reverse order, so answers that depend on the order series are read in (ties in `topk` and `bottomk`,
+reverse order, so answers that depend on the order series are read in (ties in `topk`, `bottomk` and `sort`,
 float summation order) differ between the two. Excluded cases are reported separately.
 
 ## Usage
