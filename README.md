@@ -32,8 +32,10 @@ variants and a range-mode self-check. Parsing and result comparison are forked u
 upstream (`internal/corpus/promqltest.go`).
 
 Cases are excluded from the rate when they need native histograms, start timestamps,
-experimental PromQL features, or delayed `__name__` removal, or when two reference instances
-disagree (tie-breaking in `topk`, float summation order). Excluded cases are reported separately.
+experimental PromQL features, or delayed `__name__` removal. `compliance` and `fuzz` cases are also
+excluded when two reference instances disagree. The second instance gets the same series written in
+reverse order, so answers that depend on the order series are read in (ties in `topk` and `bottomk`,
+float summation order) differ between the two. Excluded cases are reported separately.
 
 ## Usage
 
@@ -77,6 +79,18 @@ go build -o bin/promql-compat ./cmd/promql-compat
 
 # Harness self-check: the reference against itself. Exits with status 1 if an in-scope case fails.
 ./bin/promql-compat --control
+```
+
+Build with `GOARCH=amd64` for rates to publish. The reference engine runs inside the harness, and some
+results depend on the architecture: on arm64, Go fuses multiply-adds, which changes the last digits
+of floats that `count_values` turns into labels, and `int64(NaN)` is 0, which changes `minute(NaN)`
+from 30 to 0. The report header shows the architecture, `-compare` flags runs that differ in it, and
+a run on another architecture logs a warning. An amd64 build runs on Apple silicon under Rosetta;
+its `--<product>-version` flags then download amd64 targets, so pass a native one with
+`--<product>-bin`.
+
+```bash
+GOARCH=amd64 go build -o bin/promql-compat-amd64 ./cmd/promql-compat
 ```
 
 Output goes to `out/<timestamp>/` (`--out` to override): `REPORT.md`, `REPORT.html` and `results.json`.
@@ -189,7 +203,7 @@ run are flagged.
 
 `results.json` records the command line, the harness VCS revision (`+dirty` with uncommitted
 changes; `unknown` in binaries built without VCS information), the Prometheus module version, the
-suites, the corpus file filter, and the fuzz count and seed. The report header shows them.
+architecture the reference ran on, the suites, the corpus file filter, and the fuzz count and seed. The report header shows them.
 `-compare` prints the fields that differ between the two runs, and per suite the cases present in
 only one run or in scope in only one; those cases are not compared.
 

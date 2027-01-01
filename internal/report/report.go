@@ -29,11 +29,22 @@ type Config struct {
 	// uncommitted changes; empty when built without VCS information.
 	Harness string `json:"harness"`
 	// Reference is the github.com/prometheus/prometheus module version.
-	Reference string   `json:"reference"`
+	Reference string `json:"reference"`
+	// Arch is the GOARCH the reference engine ran on; float results and
+	// int64(NaN) depend on it. Empty in results from before it was recorded.
+	Arch      string   `json:"arch,omitempty"`
 	Suites    []string `json:"suites"`
 	Files     string   `json:"files,omitempty"`
 	FuzzCount int      `json:"fuzz_count"`
 	FuzzSeed  int64    `json:"fuzz_seed"`
+}
+
+// referenceBuild is the reference module version and, if known, its GOARCH.
+func (c Config) referenceBuild(t tr) string {
+	if c.Arch == "" {
+		return t.orUnknown(c.Reference)
+	}
+	return t.orUnknown(c.Reference) + " (" + c.Arch + ")"
 }
 
 // Diff lists the fields that differ between c and o.
@@ -46,6 +57,7 @@ func (c Config) Diff(o Config) []string {
 	}
 	add("harness", c.Harness, o.Harness)
 	add("reference", c.Reference, o.Reference)
+	add("arch", c.Arch, o.Arch)
 	add("suites", c.Suites, o.Suites)
 	add("files", c.Files, o.Files)
 	add("fuzz_count", c.FuzzCount, o.FuzzCount)
@@ -142,7 +154,7 @@ func (rep *Report) Markdown(lang Lang) string {
 		w("- %s`%s`\n", t.T("Build info: "), strings.ReplaceAll(rep.Version, "\n", " "))
 	}
 	cfg := rep.Config
-	w("- %s%s\n", t.T("Reference: "), t.F("Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded", t.orUnknown(cfg.Reference)))
+	w("- %s%s\n", t.T("Reference: "), t.F("Prometheus engine, Go module github.com/prometheus/prometheus %s, embedded", cfg.referenceBuild(t)))
 	w("- %s%s\n", t.T("Harness revision: "), t.orUnknown(cfg.Harness))
 	w("- %s%s\n", t.T("Suites: "), t.F("%s; corpus files: %s; fuzz: %d queries, seed %d", strings.Join(cfg.Suites, ","), t.orAll(cfg.Files), cfg.FuzzCount, cfg.FuzzSeed))
 	if len(cfg.Args) > 0 {
