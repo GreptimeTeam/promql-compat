@@ -3,6 +3,7 @@ package diff
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/prometheus/prometheus/promql"
 
 	"github.com/GreptimeTeam/promql-compat/internal/client"
+	"github.com/GreptimeTeam/promql-compat/internal/datagen"
 	"github.com/GreptimeTeam/promql-compat/internal/promref"
 	"github.com/GreptimeTeam/promql-compat/internal/target"
 )
@@ -46,5 +48,42 @@ func TestRecheckFailureIsNotNondeterministic(t *testing.T) {
 	ch := r.Check(ctx, "db", "m", Query{Start: time.Unix(0, 0)})
 	if ch.Nondeterministic || ch.Status.Passed() {
 		t.Fatalf("got status %s, nondeterministic %v", ch.Status, ch.Nondeterministic)
+	}
+}
+
+// Which of several tied series topk and bottomk return depends on the order
+// the engine reads them in, so a target with another order is not wrong.
+func TestTiesAreNondeterministic(t *testing.T) {
+	ctx := context.Background()
+	var refs []*target.Promref
+	for range 3 {
+		p, err := target.NewPromref(promref.ProfileServer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.S.Close)
+		refs = append(refs, p)
+	}
+	ds := &datagen.Dataset{}
+	for i, v := range []float64{5, 1, 1, 1, 0} {
+		ds.Series = append(ds.Series, client.Series{
+			Labels: labels.FromStrings("__name__", "m", "i", strconv.Itoa(i)),
+			Floats: []promql.FPoint{{T: 0, F: v}},
+		})
+	}
+	r := &Runner{Ref: refs[0], Target: refs[1], Ref2: refs[2]}
+	if err := r.Load(ctx, "db", ds); err != nil {
+		t.Fatal(err)
+	}
+	for expr, want := range map[string]bool{
+		"topk(2, m)":    true,
+		"bottomk(2, m)": true,
+		"topk(1, m)":    false,
+		"topk(4, m)":    false,
+		"sum(m)":        false,
+	} {
+		if ch := r.Check(ctx, "db", expr, Query{Start: time.Unix(0, 0)}); ch.Nondeterministic != want {
+			t.Errorf("%s: nondeterministic %v, want %v (%s)", expr, ch.Nondeterministic, want, ch.Detail)
+		}
 	}
 }

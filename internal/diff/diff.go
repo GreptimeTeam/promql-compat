@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/prometheus/prometheus/promql/parser"
@@ -33,8 +34,10 @@ func (q Query) String() string {
 
 type Runner struct {
 	Ref, Target target.Target
-	// Ref2 is a second reference instance with the same data. A query whose
-	// two reference answers differ has no unique answer to compare against.
+	// Ref2 is a second reference instance with the same data, its series
+	// written in reverse order. The engine reads series in write order, so a
+	// query that depends on it (topk ties, float summation) gets two different
+	// reference answers and has no unique one to compare against.
 	Ref2    target.Target
 	Timeout time.Duration
 }
@@ -46,7 +49,12 @@ func (r *Runner) Load(ctx context.Context, db string, ds *datagen.Dataset) error
 		if err := t.CreateDB(ctx, db); err != nil {
 			return fmt.Errorf("%s: create %s: %w", t.Name(), db, err)
 		}
-		if err := t.Endpoint(db).Write(ctx, ds.Series); err != nil {
+		series := ds.Series
+		if t == r.Ref2 {
+			series = slices.Clone(series)
+			slices.Reverse(series)
+		}
+		if err := t.Endpoint(db).Write(ctx, series); err != nil {
 			return fmt.Errorf("%s: write %s: %w", t.Name(), db, err)
 		}
 		if err := t.Ready(ctx, db); err != nil {

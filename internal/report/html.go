@@ -90,7 +90,7 @@ func (rep *Report) HTML(lang Lang) (string, error) {
 		Target:    rep.Target,
 		Label:     rep.Label,
 		Build:     buildLine(rep.Version),
-		Reference: t.orUnknown(rep.Config.Reference),
+		Reference: rep.Config.referenceBuild(t),
 		Harness:   t.orUnknown(shortRevision(rep.Config.Harness)),
 		Suites:    names,
 		Files:     t.orAll(rep.Config.Files),

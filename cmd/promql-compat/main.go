@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -363,6 +364,10 @@ func main() {
 		Config:  runConfig(suiteNames, *filter, *fuzzCount, *fuzzSeed),
 		Started: time.Now(),
 	}
+	if runtime.GOARCH != "amd64" {
+		log.Printf("warning: the reference engine runs on %s, where some results differ from Prometheus on amd64; "+
+			"build with GOARCH=amd64 for rates to publish", runtime.GOARCH)
+	}
 	var env *diffEnv
 	for _, s := range suiteNames {
 		var cases []result.Case
@@ -441,7 +446,7 @@ func writeReports(dir string, rep *report.Report, langs []report.Lang) ([]string
 // runConfig records what determines the cases, so a run can be reproduced
 // and two runs checked for comparability.
 func runConfig(suites []string, files string, fuzzCount int, fuzzSeed int64) report.Config {
-	cfg := report.Config{Args: os.Args, Suites: suites, Files: files, FuzzCount: fuzzCount, FuzzSeed: fuzzSeed}
+	cfg := report.Config{Args: os.Args, Arch: runtime.GOARCH, Suites: suites, Files: files, FuzzCount: fuzzCount, FuzzSeed: fuzzSeed}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return cfg

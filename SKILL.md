@@ -43,6 +43,9 @@ Exactly one target flag is required.
   cache directory.
 - Fuzz shrinking dominates the run time. `--shrink=false` skips it; it does not change any rate,
   only drops the `minimized` queries.
+- For rates to publish, build the harness with `GOARCH=amd64`: float results and `int64(NaN)` in the
+  reference differ on arm64. On Apple silicon pass the target with `--greptime-bin`, because
+  `--greptime-version` downloads the architecture of the harness.
 - Use `--label <branch or version>` so `-compare` output is readable.
 - GreptimeDB v1.4+ has Narthex storage and a native PromQL engine, both off by default. Measure them
   with `--greptime-params experimental_narthex=true`, which goes on remote write and query requests.
@@ -82,7 +85,7 @@ from `REPORT.md`. Point the user to the file path; it opens without a server.
 ```
 
 Exits 1 if an in-scope case regressed. `CONFIG DIFFERS` lines mean the runs are not directly
-comparable (different harness revision, fuzz seed or count, suites). GreptimeDB corpus failure
+comparable (different harness revision, reference architecture, fuzz seed or count, suites). GreptimeDB corpus failure
 details vary between identical runs; compare statuses, not detail text.
 
 To show how compatibility changes across versions, write a comparison page from two or more runs,
